@@ -109,6 +109,7 @@ contract InvariantBaseTest is InvariantsTest {
 
     function _claim(uint256 tokenId, address onBehalf) internal logCall(onBehalf, "claim") {
         vm.roll(block.number + (1000000));
+        vm.warp(vm.getBlockTimestamp() + 1_000_000);
         vm.startPrank(onBehalf);
         _logDebts("BEFORE_CLAIM");
         transmuterLogic.claimRedemption(tokenId);

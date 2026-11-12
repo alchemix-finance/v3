@@ -113,6 +113,7 @@ contract TransmuterTest is Test {
     event TransmuterLog(string message, uint256 value);
 
     function setUp() public {
+        vm.warp(1_794_450_000);
         alETH = new AlEth();
         underlyingToken = new AlEth();
         vault = new MockMorphoV2Vault();
@@ -227,6 +228,8 @@ contract TransmuterTest is Test {
         transmuter.createRedemption(100e18, address(0xbeef));
         Transmuter.StakingPosition memory position = transmuter.getPosition(1);
         assertEq(position.amount, 100e18);
+        assertEq(position.startBlock, vm.getBlockTimestamp());
+        assertEq(position.maturationBlock, vm.getBlockTimestamp() + transmuter.timeToTransmute());
         assertEq(transmuter.totalLocked(), 100e18);
     }
 
@@ -301,7 +304,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
         assertEq(alETH.balanceOf(address(transmuter)), 100e18);
 
@@ -318,7 +321,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
         assertEq(alETH.balanceOf(address(transmuter)), 100e18);
@@ -338,7 +341,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
         assertEq(alETH.balanceOf(address(transmuter)), 100e18);
@@ -354,7 +357,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
         assertEq(alETH.balanceOf(address(transmuter)), 100e18);
@@ -379,7 +382,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(amount, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
 
@@ -400,7 +403,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
 
@@ -423,7 +426,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
         assertEq(collateralToken.balanceOf(address(0xbeef)), 0);
 
@@ -443,10 +446,7 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        // uint256 query = transmuter.queryGraph(block.number + 1, block.number + 5256000);
-        // assertEq(query, 100e18);
-
-        vm.roll(block.number + (5_256_000 / 2));
+        vm.warp(vm.getBlockTimestamp() + (5_256_000 / 2));
 
         vm.prank(address(0xbeef));
         transmuter.claimRedemption(1);
@@ -458,7 +458,7 @@ contract TransmuterTest is Test {
         assertEq(alETH.balanceOf(address(transmuter)), 0);
 
         // Make sure remaining graph is cleared
-        uint256 query2 = transmuter.queryGraph(block.number + 1, block.number + (5_256_000 / 2));
+        uint256 query2 = transmuter.queryGraph(vm.getBlockTimestamp() + 1, vm.getBlockTimestamp() + (5_256_000 / 2));
 
         assertApproxEqAbs(query2, 0, 1);
     }
@@ -472,10 +472,10 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        uint256 query = transmuter.queryGraph(block.number + 1, block.number + 5_256_000);
+        uint256 query = transmuter.queryGraph(vm.getBlockTimestamp() + 1, vm.getBlockTimestamp() + 5_256_000);
         assertEq(query, 100e18);
 
-        vm.roll(block.number + time);
+        vm.warp(vm.getBlockTimestamp() + time);
 
         vm.prank(address(0xbeef));
         transmuter.claimRedemption(1);
@@ -487,9 +487,8 @@ contract TransmuterTest is Test {
         assertEq(alETH.balanceOf(address(transmuter)), 0);
 
         // Make sure remaining graph is cleared
-        // uint256 query2 = transmuter.queryGraph(block.number + 1, block.number + (5256000 - time));
-
-        // assertApproxEqAbs(query2, 0, 1);
+        uint256 query2 = transmuter.queryGraph(vm.getBlockTimestamp() + 1, vm.getBlockTimestamp() + (5_256_000 - time));
+        assertEq(query2, 0);
     }
 
     function testClaimRedemptionPrematureWithFee() public {
@@ -501,7 +500,7 @@ contract TransmuterTest is Test {
 
         uint256 balanceBefore = alETH.balanceOf(address(0xbeef));
 
-        vm.roll(block.number + (5_256_000 / 2));
+        vm.warp(vm.getBlockTimestamp() + (5_256_000 / 2));
 
         vm.prank(address(0xbeef));
         transmuter.claimRedemption(1);
@@ -518,9 +517,9 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + 5_256_000);
+        vm.warp(vm.getBlockTimestamp() + 5_256_000);
 
-        uint256 treeQuery = transmuter.queryGraph(block.number - 5_256_000 + 1, block.number);
+        uint256 treeQuery = transmuter.queryGraph(vm.getBlockTimestamp() - 5_256_000 + 1, vm.getBlockTimestamp());
 
         assertApproxEqAbs(treeQuery, 100e18, 1);
     }
@@ -529,9 +528,9 @@ contract TransmuterTest is Test {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + (5_256_000 / 2));
+        vm.warp(vm.getBlockTimestamp() + (5_256_000 / 2));
 
-        uint256 treeQuery = transmuter.queryGraph(block.number - (5_256_000 / 2) + 1, block.number);
+        uint256 treeQuery = transmuter.queryGraph(vm.getBlockTimestamp() - (5_256_000 / 2) + 1, vm.getBlockTimestamp());
 
         assertApproxEqAbs(treeQuery, 50e18, 1);
     }
@@ -540,7 +539,7 @@ contract TransmuterTest is Test {
         deal(address(collateralToken), address(transmuter), uint256(type(int256).max) / 1e20);
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
-        vm.roll(block.number + 5_256_000); // Mature the staking position
+        vm.warp(vm.getBlockTimestamp() + 5_256_000); // Mature the staking position
         alchemist.setUnderlyingValue(0); // Simulate all users exiting with 0 underlying left
         emit log_named_uint("total token there", alchemist.getTotalLockedUnderlyingValue());
         vm.prank(address(0xbeef));
@@ -653,7 +652,7 @@ contract TransmuterTest is Test {
         transmuter.createRedemption(1e18, address(0xbeef));
 
         // mature it
-        vm.roll(block.number + transmuter.timeToTransmute());
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute());
 
         // poke by anyone
         transmuter.pokeMatured(1);
@@ -671,11 +670,36 @@ contract TransmuterTest is Test {
         transmuter.pokeMatured(1);
     }
 
+    function testMaturityDependsOnTimestampNotBlockNumber() public {
+        vm.prank(address(0xbeef));
+        transmuter.createRedemption(100e18, address(0xbeef));
+
+        uint256 start = vm.getBlockTimestamp();
+        uint256 maturity = start + transmuter.timeToTransmute();
+        vm.roll(vm.getBlockNumber() + transmuter.timeToTransmute());
+
+        vm.expectRevert(abi.encodeWithSelector(PositionNotMatured.selector, 1, maturity, start));
+        transmuter.pokeMatured(1);
+        vm.prank(address(0xbeef));
+        vm.expectRevert(PrematureClaim.selector);
+        transmuter.claimRedemption(1);
+        assertEq(transmuter.totalActiveLocked(), 100e18);
+
+        vm.warp(maturity - 1);
+        vm.expectRevert(abi.encodeWithSelector(PositionNotMatured.selector, 1, maturity, maturity - 1));
+        transmuter.pokeMatured(1);
+
+        // Maturity needs no additional blocks once the required seconds have passed.
+        vm.warp(maturity);
+        transmuter.pokeMatured(1);
+        assertEq(transmuter.totalActiveLocked(), 0);
+    }
+
     function testPokeMatured_RevertsIfAlreadyPoked() public {
         vm.prank(address(0xbeef));
         transmuter.createRedemption(100e18, address(0xbeef));
 
-        vm.roll(block.number + transmuter.timeToTransmute());
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute());
 
         transmuter.pokeMatured(1);
 

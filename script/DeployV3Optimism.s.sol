@@ -237,7 +237,7 @@ contract DeployV3OptimismScript is Script {
         ITransmuter.TransmuterInitializationParams memory transmuterParams = ITransmuter.TransmuterInitializationParams({
             syntheticToken: alAsset,
             feeReceiver: protocolFeeReceiver,
-            timeToTransmute: 3_628_800,
+            timeToTransmute: 3_628_800, // Seconds.
             transmutationFee: 0,
             exitFee: 100,
             graphSize: 365 days

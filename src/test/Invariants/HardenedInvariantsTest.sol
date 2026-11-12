@@ -467,8 +467,8 @@ contract HardenedInvariantHandler is Test {
             return;
         }
 
-        if (block.number < position.maturationBlock) {
-            vm.roll(position.maturationBlock);
+        if (vm.getBlockTimestamp() < position.maturationBlock) {
+            vm.warp(position.maturationBlock);
         }
 
         uint256 lockedBefore = transmuterLogic.totalLocked();
@@ -608,6 +608,8 @@ contract HardenedInvariantHandler is Test {
     function mine(uint256 blocksToAdvance) external tracked(this.mine.selector) {
         blocksToAdvance = bound(blocksToAdvance, 1, 72_000);
         vm.roll(block.number + blocksToAdvance);
+        // Advance both clocks so sequences exercise timestamp-based earmarking too.
+        vm.warp(vm.getBlockTimestamp() + blocksToAdvance);
         ghostBlocksAdvanced += blocksToAdvance;
     }
 

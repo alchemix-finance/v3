@@ -188,8 +188,8 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
         protocolFeeReceiver = params.protocolFeeReceiver;
         liquidatorFee = params.liquidatorFee;
         repaymentFee = params.repaymentFee;
-        lastEarmarkBlock = block.number;
-        lastRedemptionBlock = block.number;
+        lastEarmarkBlock = block.timestamp;
+        lastRedemptionBlock = block.timestamp;
         myt = params.myt;
 
         // Initialize packed weights at full survival.
@@ -727,7 +727,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
             totalDebt -= effectiveRedeemed;
         }
 
-        lastRedemptionBlock = block.number;
+        lastRedemptionBlock = block.timestamp;
 
         // Use the effective redeemed amount everywhere downstream
         sharesSent = convertDebtTokensToYield(effectiveRedeemed);
@@ -1594,7 +1594,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     /// @dev Earmarks the debt for redemption.
     function _earmark() internal {
         if (totalDebt == 0) return;
-        if (block.number <= lastEarmarkBlock) return;
+        if (block.timestamp <= lastEarmarkBlock) return;
 
         // update pending cover shares based on transmuter balance delta
         uint256 transmuterBalance = TokenUtils.safeBalanceOf(myt, address(transmuter));
@@ -1606,7 +1606,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
         lastTransmuterTokenBalance = transmuterBalance;
 
         // how to earmark this window
-        uint256 amount = ITransmuter(transmuter).queryGraph(lastEarmarkBlock + 1, block.number);
+        uint256 amount = ITransmuter(transmuter).queryGraph(lastEarmarkBlock + 1, block.timestamp);
 
         // Apply settled cover at its fixed debt value before live cover at the current MYT rate.
         uint256 settledCover = _settledCoverDebt;
@@ -1665,7 +1665,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
             cumulativeEarmarked += effectiveEarmarked;
         }
 
-        lastEarmarkBlock = block.number;
+        lastEarmarkBlock = block.timestamp;
     }
 
     /// @dev Projects an account through one sync, including one simulated pending earmark window.
@@ -1823,7 +1823,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     /// @return effectiveEarmarked The additional earmarked debt from this simulated window.
     function _simulateUnrealizedEarmark() internal view returns (uint256 earmarkWeightCopy, uint256 effectiveEarmarked) {
         earmarkWeightCopy = _earmarkWeight;
-        if (block.number <= lastEarmarkBlock || totalDebt == 0) return (earmarkWeightCopy, 0);
+        if (block.timestamp <= lastEarmarkBlock || totalDebt == 0) return (earmarkWeightCopy, 0);
 
         uint256 transmuterBalance = TokenUtils.safeBalanceOf(myt, address(transmuter));
 
@@ -1834,7 +1834,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
         }
 
         // simulate earmark amount for this window
-        uint256 amount = ITransmuter(transmuter).queryGraph(lastEarmarkBlock + 1, block.number);
+        uint256 amount = ITransmuter(transmuter).queryGraph(lastEarmarkBlock + 1, block.timestamp);
 
         // apply fixed settled credit plus live cover at the current MYT rate
         uint256 coverInDebt = _settledCoverDebt + convertYieldTokensToDebt(pendingCover);

@@ -382,7 +382,7 @@ contract DeployV3ETHScript is Script {
         ITransmuter.TransmuterInitializationParams memory transmuterParams = ITransmuter.TransmuterInitializationParams({
             syntheticToken: alAsset,
             feeReceiver: protocolFeeReceiver,
-            timeToTransmute: 604_800,
+            timeToTransmute: 604_800, // Seconds.
             transmutationFee: 0,
             exitFee: 100,
             graphSize: 365 days

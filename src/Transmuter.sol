@@ -190,7 +190,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
 
         TokenUtils.safeTransferFrom(syntheticToken, msg.sender, address(this), syntheticDepositAmount);
 
-        _positions[++_nonce] = StakingPosition(syntheticDepositAmount, block.number, block.number + timeToTransmute);
+        _positions[++_nonce] = StakingPosition(syntheticDepositAmount, block.timestamp, block.timestamp + timeToTransmute);
 
         // Update Fenwick Tree
         _updateStakingGraph(syntheticDepositAmount.toInt256() * BLOCK_SCALING_FACTOR / timeToTransmute.toInt256(), timeToTransmute);
@@ -213,12 +213,12 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
             revert PositionNotFound();
         }
 
-        if (position.startBlock == block.number) {
+        if (position.startBlock == block.timestamp) {
             revert PrematureClaim();
         }
 
         uint256 transmutationTime = position.maturationBlock - position.startBlock;
-        uint256 blocksLeft = position.maturationBlock > block.number ? position.maturationBlock - block.number : 0;
+        uint256 blocksLeft = position.maturationBlock > block.timestamp ? position.maturationBlock - block.timestamp : 0;
         uint256 amountNottransmuted = blocksLeft > 0 ? FixedPointMath.mulDivUp(position.amount, blocksLeft, transmutationTime) : 0;
         uint256 amountTransmuted = position.amount - amountNottransmuted;
 
@@ -325,8 +325,8 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
         if (position.maturationBlock == 0) revert PositionNotFound();
 
         // must be fully matured
-        if (block.number < position.maturationBlock) {
-            revert PositionNotMatured(id, position.maturationBlock, block.number);
+        if (block.timestamp < position.maturationBlock) {
+            revert PositionNotMatured(id, position.maturationBlock, block.timestamp);
         }
 
         if (!_countsTowardCap[id]) revert PositionAlreadyPoked(id);
@@ -339,7 +339,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
 
     /// @dev Updates staking graphs
     function _updateStakingGraph(int256 amount, uint256 blocks) private {
-        _stakingGraph.addStake(amount, block.number, blocks);
+        _stakingGraph.addStake(amount, block.timestamp, blocks);
     }
 
     /// @dev Checks an expression and reverts with an {IllegalArgument} error if the expression is {false}.
