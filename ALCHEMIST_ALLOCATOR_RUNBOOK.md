@@ -371,16 +371,112 @@ Supported allocator paths:
 - `deallocate()`
 - `deallocateWithSwap()`
 
+Async unwind operations (keeper/owner, outside the allocator):
+
+- `requestExits(uint256 wethAmount)` — unwrap `weETH` and enter the Ether.fi
+  native withdrawal queue (`LiquidityPool.requestWithdraw`), holding the minted
+  `WithdrawRequestNFT`. Callable by the owner or the configured `keeper`.
+- `claimExits(uint256[] tokenIds)` — permissionless settlement of finalized
+  requests; claimed ETH is wrapped into idle WETH for later deallocation or
+  `withdrawToVault()`.
+- `removeInvalidExits(uint256[] tokenIds)` — owner cleanup for requests the
+  protocol has invalidated/seized; realizes the loss in `realAssets()`.
+
 Notes:
 
 1. `allocate()` uses the Ether.fi deposit adapter and directly mints into `weETH`.
 2. `allocateWithSwap()` can be used when buying `weETH` on the market is preferable to the native mint path.
-  The quote should be for `WETH -> weETH`.
-3. `deallocate()` uses Ether.fi instant redemption.
-  This path is liquidity-dependent and reverts if instant redemption is unavailable.
+   The quote should be for `WETH -> weETH`. Pricing is oracle-free: minimum outputs are
+   floored by the canonical `weETH -> eETH` rate (`getEETHByWeETH`), not a Chainlink feed.
+
+3. `deallocate()` cascades through instant liquidity: idle WETH, then Ether.fi instant
+   redemption, then a LiquidityPool instant withdraw (bounds-checked, permission failures
+   tolerated). It reverts with "Insufficient WETH available" only when all instant legs
+   are exhausted; the async queue refills idle WETH over subsequent days.
+
 4. `deallocateWithSwap()` remains useful as the market exit path when the operator prefers to sell `weETH -> WETH` rather than rely on the redemption manager.
 
+5. Pending queue exits are valued inside `realAssets()` (unfinalized: share value minus
+   `pendingHaircutBps`; finalized: exact `getClaimableAmount`), so the vault never
+   registers a phantom loss during the unwind window. `previewAdjustedWithdraw` counts
+   instant capacity only.
 
+6. A canonical-rate circuit breaker trips the kill switch when the eETH-per-weETH rate
+   drops more than `maxRateDropBps` below the last allocation checkpoint. Allocation
+   blocks; deallocation stays open.
+
+7. Keeper runbook: monitor idle WETH + RedemptionManager capacity against the target
+   buffer; when low, call `requestExits(refill)`. After Ether.fi finalizes (watch
+   `lastFinalizedRequestId` on the WithdrawRequestNFT), anyone calls `claimExits`; the
+   allocator then rebalances the recovered WETH.
+
+### `IporFusionStrategy`
+
+PlasmaVault (rETH Liquity LP Carry) on Ethereum. Synchronous deposit and redeem, plus a scheduled exit leg through the WithdrawManager for amounts beyond idle liquidity.
+
+Notes:
+
+1. The strategy deposits `WETH` into the PlasmaVault and exits with `redeem`. For exits larger than `availableSyncLiquidity()`, the keeper or owner calls `requestExit(amount, replace)`. IPOR's Alpha releases funds on its schedule. Anyone calls `claimExit()` inside the window, and `deallocate()` claims a released request on its own before touching sync liquidity. The claim pays no withdraw fee. Each request pays the WithdrawManager's request fee in shares (0.2% today). A claim realizes value, so it is floor checked like a redeem. `requestExit` moves no funds. It refuses to overwrite a claimable release (`ClaimableExitPending`), so claim first. With `replace` false it also refuses to overwrite a request still waiting inside its window (`ExitRequestPending`), so a retried transaction cannot pay the fee twice. Pass `replace` true to resize or restart a waiting request on purpose. A lapsed request is overwritten either way. `previewAdjustedWithdraw` only counts idle plus sync liquidity, so a release is visible to the allocator once claimed. Requested shares stay in the strategy until claimed, so `realAssets()` needs no adjustment. Views: `pendingExitShares()`, `claimableExit()`, `exitWindowEnd()`.
+2. Share price room defaults: 5 bp minimum, 5 bp per day up and down, 50 bp maximum per update. The vault's expected carry is about 6% a year, about 1.6 bp per day. 5 bp per day is about 3 times that, so one week of carry fits in a single `poke()` without an owner snap. 50 bp is about 30 days of that carry. The 5 bp minimum covers rounding and fee dust. `priceBounds()` is that band. `allocate()` must sit inside it. `deallocate()` reverts `PriceOutsideRoom` only under the floor. One `poke()` books at most the accrued daily budget, excluding the 5 bp minimum, and a second poke in the same timestamp does nothing.
+3. A redeem is grossed up by the live withdraw fee (0.2% today) plus 10 bp, and it must fit in `availableSyncLiquidity()`. `maxWithdrawFee` is 0.5%. Entry costs about 0.4%. Deploy cap is 100 `WETH`.
+4. `previewRedeem` includes the withdraw fee and skips the unrealized 10% performance fee. The 10 bp buffer covers about two months of a 6% carry.
+5. The PlasmaVault locks a fresh deposit for 1 second (`AccountIsLocked`) and can sit at its supply cap.
+6. `allocate()` and `deallocate()` check the price after their deposit or redeem, which is when the PlasmaVault realizes fees and refreshes its booked balances. `acceptPrice(minPps, maxPps)` redeems a dust amount of the strategy's shares first for the same reason, so one snap books the price the next call will see. If that dust redeem cannot run (fresh deposit lock, no shares), the snap still books the current preview. Read `liveSharePrice()` right before the call and pass a band of about 1% around it. A print pushed in front of the call lands outside the band and the call reverts `PriceOutsideAcceptBounds` instead of booking it.
+
+Scenarios:
+
+1. No `allocate()` or `deallocate()` this week. Anyone: `poke()`.
+2. Allocate. Allocator operator: `allocate(adapter, amount)`.
+3. Deallocate. Allocator operator: `deallocate(adapter, amount)`, at least 1 second after this strategy's last deposit, sized to `availableSyncLiquidity()`.
+4. `liveSharePrice()` above `priceBounds()`. Anyone: `poke()` when the gap is within 50 bp. Owner: `acceptPrice(minPps, maxPps)` with a band around the live price when it is not.
+5. `liveSharePrice()` under the floor. Owner: `acceptPrice(minPps, maxPps)` with a band around the live price, then the allocator deallocates.
+6. No poke for more than about 30 days. Anyone: `poke()` once. If the price is still outside `priceBounds()`, wait for the daily budget and `poke()` again, or the owner calls `acceptPrice(minPps, maxPps)` with a band around the live price.
+7. `currentWithdrawFee()` above `maxWithdrawFee`. Owner: `setMaxWithdrawFee(newMax)`, then deallocate.
+8. No PlasmaVault redeem for about two months. Any shareholder: dust `redeem` on the PlasmaVault, then deallocate.
+9. PlasmaVault supply cap is full. Wait for IPOR before allocating.
+10. Exit needed is larger than `availableSyncLiquidity()`. Keeper or owner: `requestExit(amount, false)`. Bot: poll `claimableExit()`, call `claimExit()` as soon as it is nonzero, and alert when `exitWindowEnd()` is within a day and nothing is claimable yet. Then the allocator deallocates from idle. If `claimExit()` reverts `PriceOutsideRoom`, the owner books the print with `acceptPrice(minPps, maxPps)` and the bot retries. If `requestExit()` reverts `ClaimableExitPending`, claim first. If it reverts `ExitRequestPending`, a request is already waiting. Leave it, or call `requestExit(amount, true)` to resize it and pay the request fee again.
+11. Claim window lapsed with nothing claimed. Nothing is lost, the shares are still ours. Keeper: `requestExit(amount, false)` again. Expect `availableSyncLiquidity()` to read low until IPOR's next release overwrites the reservation counter.
+12. `redeemFromRequest` reverts on access. IPOR has re-gated the claim path. Fall back to sync exits sized to `availableSyncLiquidity()`. This shares the access manager with `redeem`, so treat it as a signal that sync exits may be next. The bot watches that access manager's role updates for both selectors.
+
+### `FluidLiteETHStrategy`
+
+Instadapp Fluid Lite `iETHv2` (leveraged `stETH` vault) on Ethereum. Entry is by swap only. Exits are a market sale of `stETH`, or the Lido withdrawal queue for amounts the market or the vault's idle `stETH` cannot cover.
+
+Supported allocator paths:
+
+- `allocateWithSwap()`
+- `deallocate()`
+- `deallocateWithUnwrapAndSwap()`
+
+`allocate()` reverts `ActionNotSupported`. `deallocateWithSwap()` is not used.
+
+Notes:
+
+1. `allocateWithSwap()` takes a `WETH -> stETH` quote, which must return at least `amount` less `slippageBPS` (50 at deploy). The share price must sit inside `priceBounds()` after the deposit, or the call reverts `PriceOutsideRoom`.
+2. `deallocateWithUnwrapAndSwap(adapter, amount, txData, minIntermediateOut)` sells `stETH` for `WETH`. Size `amount` from `previewAdjustedWithdraw(target)` and quote `stETH -> WETH` for at least `amount` out. The strategy spends at most `ceil(amount * 10_000 / (10_000 - slippageBPS))` `stETH`, and `minIntermediateOut` must not exceed that. Loose `stETH` is used first, then `iETHv2` is redeemed (5 bp withdraw fee, floor checked). Unsold `stETH` stays in the strategy and counts in `realAssets()`.
+3. `iETHv2` only pays out `stETH` idle in the vault. A low `previewAdjustedWithdraw` means the vault is fully deployed: exit in smaller pieces or wait for Instadapp to rebalance.
+4. `deallocate()` only returns idle `WETH`, after claiming a finalized Lido request on its own.
+5. Async exit, keeper or owner: `withdrawFromVault(x)`, `requestExits(x)`, wait for Lido, `claimExits()` (permissionless), then the allocator calls `deallocate()`. One request open at a time, between 100 wei and 1,000 `stETH`. The request counts in `realAssets()`: the lower of its face and current `stETH` value until finalized, then the exact claimable ETH. Views: `pendingExit()`, `claimableExits()`.
+6. Share price room defaults: 50 bp minimum, 10 bp per day up, 2 bp per day down, 200 bp maximum up, 100 bp maximum down. Over about 360 days `iETHv2` averaged +1.2 bp per day, with a worst week of +16 bp and a worst drawdown of 2.2 bp. `realAssets()` values the `iETHv2` leg at the live price clamped into `priceBounds()`.
+7. The price read is `iETHv2`'s stored `exchangePrice`, which only Instadapp's rebalancer updates. A loss in the vault is not visible until Instadapp posts it.
+8. Owner only: `acceptPrice(minPps, maxPps)` (read `liveSharePrice()` first and pass about 1% around it), `setPriceGuard`, `setKeeper`, `setCanForceDeallocate`.
+
+`poke()` cadence:
+
+1. Anyone calls `poke()` once a week. `allocateWithSwap()`, `deallocateWithUnwrapAndSwap()` and `withdrawFromVault()` also move the anchor, so the weekly poke only matters in weeks without one.
+2. Why weekly is enough: a week accrues 70 bp of upward budget against a worst observed week of +16 bp, so one poke always catches the anchor up. Reported value is exact in between, since the price stays far inside the ceiling.
+3. Why not less often: the floor loosens the longer the anchor sits still. A drop of 50 bp from the live price trips it on a fresh anchor, about 75 bp after a week, and about 130 bp after 25 days. After about 165 days the price passes the ceiling, allocations revert and `realAssets()` under-reports.
+4. Extra pokes are harmless. A poke with no accrued budget does nothing and does not restart the clock.
+
+Scenarios:
+
+1. No allocator or keeper activity this week. Anyone: `poke()`.
+2. Allocate. Allocator operator: `allocateWithSwap(adapter, amount, txData)`.
+3. Exit the market can absorb. Allocator operator: `deallocateWithUnwrapAndSwap(adapter, amount, txData, minIntermediateOut)`. If the swap returns less than `amount` it reverts `InvalidAmount`: requote or lower `amount`.
+4. `stETH` below par by more than `slippageBPS`, or the exit is too large for the market. Keeper: `withdrawFromVault`, `requestExits`. Bot: call `claimExits()` when `claimableExits()` is nonzero. Allocator operator: `deallocate()`.
+5. `liveSharePrice()` above the ceiling. Anyone: `poke()`. Owner: `acceptPrice(minPps, maxPps)` if one poke does not close the gap.
+6. `liveSharePrice()` under the floor. Redeems revert `PriceOutsideRoom`. Stop and escalate. The owner checks the `iETHv2` position, then calls `acceptPrice(minPps, maxPps)`, which books the loss to the MYT. Exits covered by idle `WETH` or loose `stETH` still work.
+7. No `LogUpdateExchangePrice` from `iETHv2` for more than a week. Bot alerts. The anchor cannot move while the price is flat, so the floor keeps loosening.
 
 ### `Re7ETHMidasStrategy`
 
