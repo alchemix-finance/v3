@@ -504,3 +504,22 @@ Keeper notes:
 4. Call `pokeNav()` at least as often as Midas posts NAV so the deviation band is not crossed by accrued yield.
 5. Owner-only: `acceptNav`, `setMaxNavStaleness`, `setMaxNavDeviationBPS`, `setAggregator`, `setKeeper`, `writeOffExit`, `clearExit` on a processed request.
 
+### `MorphoBlueMarketStrategy`
+
+Lends `USDC` directly into one Morpho Blue market. Base deployment: savUSD/USDC 91.5% LLTV market (`0x4217fed6…2aba6`), strategy `0x688Af26Bb164FDA2C9c87FCb9066e38eF28Fc3eF`. No receipt token, no swaps.
+
+Supported allocator paths:
+
+- `allocate()`
+- `deallocate()`
+
+Swap paths revert `ActionNotSupported`.
+
+Notes:
+
+1. `allocate()` supplies `USDC` to the market. No minimum, no entry loss.
+2. `deallocate()` serves idle `USDC` first, then withdraws from Morpho. It can only return what borrowers have not drawn, so it reverts `insufficient liquidity` above `availableLiquidity()`.
+3. Size `deallocate()` from `previewAdjustedWithdraw(target)`. It caps at idle plus `min(position, availableLiquidity())` and takes a 1 bp buffer. A full exit of `realAssets()` works when liquidity covers it.
+4. Check `availableLiquidity()` before planning a large exit.
+5. `realAssets()` is the strategy's Morpho supply position plus interest accrued to the current block, plus any idle `USDC`.
+
