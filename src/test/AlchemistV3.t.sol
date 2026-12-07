@@ -41,7 +41,7 @@ import {VaultV2} from "lib/vault-v2/src/VaultV2.sol";
 import {MockYieldToken} from "./mocks/MockYieldToken.sol";
 import {HardenedInvariantHandler} from "./Invariants/HardenedInvariantsTest.sol";
 
-contract AlchemistV3Test is Test {
+abstract contract AlchemistV3TestBase is Test {
     // ----- [SETUP] Variables for setting up a minimal CDP -----
 
     // Callable contract variables
@@ -144,7 +144,7 @@ contract AlchemistV3Test is Test {
         uint256 tokenId;
     }
 
-    function setUp() external {
+    function setUp() public virtual {
         adJustTestFunds(18);
         setUpMYT(18);
         deployCoreContracts(18);
@@ -297,6 +297,20 @@ contract AlchemistV3Test is Test {
 
     
 
+    /// @dev Open a funded position for collateral-accounting scenarios.
+    function _openPrecisionPosition(address user, uint256 depositAmount_, uint256 debtAmount_) internal returns (uint256 tokenId) {
+        vm.startPrank(user);
+        SafeERC20.safeApprove(address(vault), address(alchemist), type(uint256).max);
+        alchemist.deposit(depositAmount_, user, 0);
+        tokenId = AlchemistNFTHelper.getFirstTokenId(user, address(alchemistNFT));
+        if (debtAmount_ != 0) {
+            alchemist.mint(tokenId, debtAmount_, user);
+        }
+        vm.stopPrank();
+    }
+}
+
+contract AlchemistV3Test is AlchemistV3TestBase {
     function test_Liquidate_and_ForceRepay_Global_MYTSharesDeposited_Updated() external {
         uint256 amount = 200_000e18; // 200,000 yvdai
         // uint256 protocolFee = 100; // 10%
@@ -1397,6 +1411,14 @@ contract AlchemistV3Test is Test {
         vm.stopPrank();
     }
 
+    /// @dev These redemption fixtures have a 1:1 MYT rate and enough collateral to pay
+    /// the protocol fee. Borrowers retain their fee rebate before that fee is charged.
+    function _expectedBorrowerRedemptionCost(uint256 grossShares) internal view returns (uint256) {
+        uint256 rebate = (grossShares * transmuterLogic.transmutationFee() * transmuterLogic.rebateBps() + 99_999_999) / 100_000_000;
+        uint256 netShares = grossShares - rebate;
+        return netShares + netShares * alchemist.protocolFee() / 10_000;
+    }
+
     function testMintFeeOnDebt() external {
         vm.prank(alOwner);
         // 1%
@@ -1433,7 +1455,7 @@ contract AlchemistV3Test is Test {
         (collateral, userDebt,) = alchemist.getCDP(tokenId);
 
         assertEq(userDebt, 0);
-        assertApproxEqAbs(collateral, (amount / 2) - (amount / 2) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral, amount - _expectedBorrowerRedemptionCost(amount / 2), 1);
     }
 
     function testMintFeeOnDebtPartial() external {
@@ -1472,7 +1494,7 @@ contract AlchemistV3Test is Test {
         (collateral, userDebt,) = alchemist.getCDP(tokenId);
 
         assertEq(userDebt, amount / 4);
-        assertApproxEqAbs(collateral, (3 * amount / 4) - (amount / 4) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral, amount - _expectedBorrowerRedemptionCost(amount / 4), 1);
     }
 
     function testMintFeeOnDebtMultipleUsers() external {
@@ -1513,10 +1535,10 @@ contract AlchemistV3Test is Test {
         (uint256 collateral2, uint256 userDebt2,) = alchemist.getCDP(tokenIdForExternalUser);
 
         assertEq(userDebt, amount / 4);
-        assertApproxEqAbs(collateral, (3 * amount / 4) - (amount / 4) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral, amount - _expectedBorrowerRedemptionCost(amount / 4), 1);
 
         assertEq(userDebt2, amount / 4);
-        assertApproxEqAbs(collateral2, (3 * amount / 4) - (amount / 4) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral2, amount - _expectedBorrowerRedemptionCost(amount / 4), 1);
     }
 
     function testMintFeeOnDebtPartialMultipleUsers() external {
@@ -1558,10 +1580,10 @@ contract AlchemistV3Test is Test {
         (uint256 collateral2, uint256 userDebt2,) = alchemist.getCDP(tokenIdForExternalUser);
 
         assertEq(userDebt, 3 * amount / 8);
-        assertApproxEqAbs(collateral, (7 * amount / 8) - (amount / 8) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral, amount - _expectedBorrowerRedemptionCost(amount / 8), 1);
 
         assertEq(userDebt2, 3 * amount / 8);
-        assertApproxEqAbs(collateral2, (7 * amount / 8) - (amount / 8) * 100 / 10_000, 1);
+        assertApproxEqAbs(collateral2, amount - _expectedBorrowerRedemptionCost(amount / 8), 1);
     }
 
     function testRepayUnearmarkedDebtOnly() external {
@@ -2809,9 +2831,10 @@ contract AlchemistV3Test is Test {
         uint256 yieldBalance = alchemist.getTotalDeposited();
         uint256 borrowable = alchemist.getMaxBorrowable(tokenIdFor0xBeef);
 
-        assertApproxEqAbs(yieldBalance, 50e18, 1);
-        assertApproxEqAbs(deposited, 50e18, 1);
-        assertApproxEqAbs(borrowable, 50e18 * FIXED_POINT_SCALAR / alchemist.minimumCollateralization(), 1);
+        uint256 expectedCollateral = amount - _expectedBorrowerRedemptionCost(amount / 2);
+        assertApproxEqAbs(yieldBalance, expectedCollateral, 1);
+        assertApproxEqAbs(deposited, expectedCollateral, 1);
+        assertApproxEqAbs(borrowable, expectedCollateral * FIXED_POINT_SCALAR / alchemist.minimumCollateralization(), 1);
     }
 
     function testEarmarkDebtAndRedeemPartial() external {
@@ -2855,9 +2878,10 @@ contract AlchemistV3Test is Test {
         uint256 yieldBalance = alchemist.getTotalDeposited();
         uint256 borrowable = alchemist.getMaxBorrowable(tokenIdFor0xBeef);
 
-        assertApproxEqAbs(yieldBalance, 75e18, 1);
-        assertApproxEqAbs(deposited, 75e18, 1);
-        assertApproxEqAbs(borrowable, (75e18 * FIXED_POINT_SCALAR / alchemist.minimumCollateralization()) - 25e18, 1);
+        uint256 expectedCollateral = amount - _expectedBorrowerRedemptionCost(amount / 4);
+        assertApproxEqAbs(yieldBalance, expectedCollateral, 1);
+        assertApproxEqAbs(deposited, expectedCollateral, 1);
+        assertApproxEqAbs(borrowable, (expectedCollateral * FIXED_POINT_SCALAR / alchemist.minimumCollateralization()) - 25e18, 1);
     }
 
     function testRedemptionNotTransmuter() external {
@@ -5534,17 +5558,6 @@ contract AlchemistV3Test is Test {
         s.cumulativeEarmarked = alchemist.cumulativeEarmarked();
     }
 
-    function _openPrecisionPosition(address user, uint256 depositAmount_, uint256 debtAmount_) internal returns (uint256 tokenId) {
-        vm.startPrank(user);
-        SafeERC20.safeApprove(address(vault), address(alchemist), type(uint256).max);
-        alchemist.deposit(depositAmount_, user, 0);
-        tokenId = AlchemistNFTHelper.getFirstTokenId(user, address(alchemistNFT));
-        if (debtAmount_ != 0) {
-            alchemist.mint(tokenId, debtAmount_, user);
-        }
-        vm.stopPrank();
-    }
-
     function _runPrecisionFairnessStress(
         uint256[] memory tokenIds,
         uint256 controlTokenId,
@@ -5622,8 +5635,10 @@ contract AlchemistV3Test is Test {
         transmuterLogic.createRedemption(borrowAmount, someWhale);
         vm.stopPrank();
 
-        uint256 startEarmarkBlock = block.number + 1;
+        // Cheatcode reads cannot be rematerialized across vm.roll by the optimizer.
+        uint256 startEarmarkBlock = vm.getBlockNumber() + 1;
         vm.roll(startEarmarkBlock + 9);
+        assertEq(vm.getBlockNumber(), startEarmarkBlock + 9, "first poke must advance ten blocks");
         alchemist.poke(tokenId);
         uint256 earmarkedStep1 = alchemist.cumulativeEarmarked();
         // Each block 1e18 debt is earmarked
@@ -5631,20 +5646,22 @@ contract AlchemistV3Test is Test {
         // Therefore, the total earmarked should be 10e18
         assertEq(earmarkedStep1, 10e18, "Earmarked should be 10e18");
 
-        vm.roll(startEarmarkBlock + 10);
+        vm.roll(vm.getBlockNumber() + 1);
+        assertEq(vm.getBlockNumber(), startEarmarkBlock + 10, "second poke must advance one block");
         alchemist.poke(tokenId);
         uint256 earmarkedStep2 = alchemist.cumulativeEarmarked();
         assertEq(earmarkedStep2, 11e18, "Earmarked should not be the same");
 
         // Full redemption
         vm.roll(startEarmarkBlock + 5_256_000 + 10);
+        assertEq(vm.getBlockNumber(), startEarmarkBlock + 5_256_000 + 10, "claim must reach the intended maturity block");
         uint256 mytTokenBefore = IERC20(alchemist.myt()).balanceOf(address(alchemist));
         vm.prank(someWhale);
         transmuterLogic.claimRedemption(tokenId);
         uint256 mytTokenAfter = IERC20(alchemist.myt()).balanceOf(address(alchemist));
 
         uint256 mytTokenRedeemed = mytTokenBefore - mytTokenAfter;
-        assertEq(mytTokenRedeemed, borrowAmount, "Myt token should be redeemed");
+        assertEq(mytTokenRedeemed, _expectedBorrowerRedemptionCost(borrowAmount), "MYT outflow excludes retained borrower rebate");
     }
 
     function test_excessAlAssetFromCappedRedeemDoesNotReturnedToUser() public {

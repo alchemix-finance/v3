@@ -52,7 +52,14 @@ interface ITransmuter {
 
     /// @notice Returns the transmutation fee.
     /// @notice This fee affects all claims.
+    /// @dev Read at claim time, not locked when a position opens. The MYT fee rounds up.
     function transmutationFee() external view returns (uint256 fee);
+
+    /// @notice Borrower share of transmutation fees, in basis points.
+    /// @dev Defaults to 10,000 and applies at claim time, including to existing positions.
+    /// Borrower allocations round up, favoring borrowers by less than one MYT share-wei.
+    /// At 10,000 bps the entire charged fee goes to borrowers, including rounding.
+    function rebateBps() external view returns (uint256);
 
     /// @notice Returns the current time to transmute (in blocks).
     function timeToTransmute() external view returns (uint256 transmutationTime);
@@ -116,6 +123,10 @@ interface ITransmuter {
     /// @param fee    The new transmutation fee.
     function setTransmutationFee(uint256 fee) external;
 
+    /// @notice Sets the borrower share of transmutation fees between 8,000 and 10,000 bps.
+    /// @dev Only the admin may change this value. Existing positions use the current share.
+    function setRebateBps(uint256 value) external;
+
     /// @notice Sets the early exit fee to `fee`.
     ///
     /// @notice `msg.sender` must be the admin or this call will revert with an {Unauthorized} error.
@@ -157,6 +168,10 @@ interface ITransmuter {
     /// @notice Emits a {PositionClaimed} event.
     ///
     /// @param id   Id of the nft representing the position.
+    /// @return claimYield MYT paid to the claimant after the total transmutation fee.
+    /// @return feeYield Total MYT fee, including both borrower rebate and DAO share.
+    /// @return syntheticReturned Unvested and uncovered synthetics returned to the claimant.
+    /// @return syntheticFee Synthetics sent to the DAO as the early exit fee.
     function claimRedemption(
         uint256 id
     ) external returns (uint256 claimYield, uint256 feeYield, uint256 syntheticReturned, uint256 syntheticFee);
@@ -222,6 +237,12 @@ interface ITransmuter {
     ///
     /// @param fee  The new transmutation fee.
     event TransmutationFeeUpdated(uint256 fee);
+
+    /// @notice Emitted when the borrower share of transmutation fees changes.
+    event RebateBpsUpdated(uint256 rebateBps);
+
+    /// @notice Reports the total claim fee and its borrower/DAO split, in MYT shares.
+    event RedemptionFeeDistributed(uint256 indexed id, uint256 feeYield, uint256 borrowerRebate, uint256 daoFeeYield);
 
     /// @dev Emitted when the early exit fee is updated.
     ///

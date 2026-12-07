@@ -168,7 +168,7 @@ contract CrucibleTest is InvariantsTest {
         address myt = alchemist.myt();
         uint256 transmuterShares = IERC20(myt).balanceOf(address(transmuterLogic));
         uint256 backingUnderlying = alchemist.getTotalLockedUnderlyingValue()
-            + alchemist.convertYieldTokensToUnderlying(transmuterShares);
+            + alchemist.convertYieldTokensToUnderlying(transmuterShares + alchemist.pendingRebateShares());
         uint256 backingDebt = alchemist.normalizeUnderlyingTokensToDebt(backingUnderlying);
 
         return totalSynthetics > backingDebt;
@@ -453,9 +453,7 @@ contract CrucibleTest is InvariantsTest {
                 // Guard: if the product normalizeUnderlyingTokensToDebt(totalUnderlying) * 1e18
                 // would overflow uint256 when divided by totalDebt, skip this liquidation.
                 // This happens when totalDebt is dust-level after cascading liquidations.
-                uint256 totalUnderlying = alchemist.convertYieldTokensToUnderlying(
-                    IERC20(address(vault)).balanceOf(address(alchemist))
-                );
+                uint256 totalUnderlying = alchemist.getTotalUnderlyingValue();
                 uint256 totalDebtNormalized = alchemist.normalizeUnderlyingTokensToDebt(totalUnderlying);
                 // Check if totalDebtNormalized * FIXED_POINT_SCALAR would overflow
                 if (totalDebtNormalized > type(uint256).max / FIXED_POINT_SCALAR) break;
@@ -764,7 +762,7 @@ contract CrucibleTest is InvariantsTest {
         address myt = alchemist.myt();
         uint256 transmuterYield = IERC20(myt).balanceOf(address(transmuterLogic));
         uint256 backingUnderlying = alchemist.getTotalLockedUnderlyingValue()
-            + alchemist.convertYieldTokensToUnderlying(transmuterYield);
+            + alchemist.convertYieldTokensToUnderlying(transmuterYield + alchemist.pendingRebateShares());
 
         if (totalSynthetics > backingUnderlying) {
             uint256 badDebt = totalSynthetics - backingUnderlying;
@@ -842,7 +840,7 @@ contract CrucibleTest is InvariantsTest {
                 address myt = alchemist.myt();
                 uint256 transmuterYield = IERC20(myt).balanceOf(address(transmuterLogic));
                 uint256 backing = alchemist.getTotalLockedUnderlyingValue()
-                    + alchemist.convertYieldTokensToUnderlying(transmuterYield);
+                    + alchemist.convertYieldTokensToUnderlying(transmuterYield + alchemist.pendingRebateShares());
 
                 assertGe(
                     backing * 100,

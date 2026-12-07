@@ -279,10 +279,40 @@ interface IAlchemistV3Actions {
     ///
     /// @notice This function is only callable by the transmuter.
     ///
-    /// @notice Emits a {Redeem} event.
+    /// @notice Consumes funded rebate carry before charging borrower collateral.
+    /// @notice Emits {Redemption} and {RedemptionWithRebate} events.
     ///
     /// @param amount The amount of tokens to redeem.
     function redeem(uint256 amount) external returns (uint256 sharesSent);
+
+    /// @notice Redeems debt while retaining a fraction of its collateral with the redeemed borrowers.
+    /// @notice Only callable by the Transmuter. The rebate is applied after the debt clamp.
+    /// @notice Any additional debt retired by rounding is sent without a rebate as future claim cover.
+    /// @notice Retained shares round up in borrowers' favor, matching the claim fee's rounding.
+    /// @notice Individual collateral charges use existing interval-average accounting.
+    /// @dev Allocation can depend on sync timing when redemption costs or borrower participation change.
+    /// @param amount The requested debt to redeem.
+    /// @param rebateWad The retained fraction, scaled by 1e18 and no greater than 1e18.
+    /// @return sharesSent MYT shares transferred to the Transmuter, including any reserve-funded portion.
+    /// @return retainedShares MYT retained on requested, covered debt, excluding prior carry and rounded excess debt.
+    /// @return effectiveRedeemed Actual debt retired after clamping and survival-ratio rounding.
+    function redeemWithRebate(uint256 amount, uint256 rebateWad)
+        external
+        returns (uint256 sharesSent, uint256 retainedShares, uint256 effectiveRedeemed);
+
+    /// @notice Pulls MYT from the Transmuter into the funded rebate reserve.
+    /// @notice Does not earmark debt, assign collateral, or synchronize the Transmuter balance.
+    /// @notice The Transmuter must synchronize its final balance after completing the claim.
+    /// @param shares The exact number of MYT shares to pull; a zero donation is a no-op.
+    function donateRebate(uint256 shares) external;
+
+    /// @notice Releases funded rebate reserves to cover a remaining Transmuter claim shortfall.
+    /// @notice Only callable by the Transmuter after attempting fresh redemption, which consumes carry first.
+    /// @notice Does not change borrower collateral, debt, earmarks, or aggregate redemption counters.
+    /// @notice The Transmuter must synchronize its final balance after all claim transfers.
+    /// @param shares The requested MYT cover, capped to the funded reserve.
+    /// @return released The MYT shares actually transferred to the Transmuter.
+    function releaseRebateCover(uint256 shares) external returns (uint256 released);
 
     /// @notice Reduces syntheticTokensIssued by `amount`.
     ///
@@ -579,6 +609,26 @@ interface IAlchemistV3Events {
     /// @param amount   The amount of debt to redeem.
     event Redemption(uint256 amount);
 
+    /// @notice Details of the debt retirement and collateral allocation for a redemption.
+    /// @param effectiveRedeemed Actual debt retired after clamping and rounding.
+    /// @param sharesSent MYT transferred to the Transmuter.
+    /// @param retainedShares MYT retained on requested, covered debt, excluding prior carry and rounded excess debt.
+    /// @param carryUsed Funded reserve shares used instead of borrower collateral.
+    /// @param protocolFeeShares MYT actually paid to the protocol fee receiver.
+    event RedemptionWithRebate(
+        uint256 effectiveRedeemed,
+        uint256 sharesSent,
+        uint256 retainedShares,
+        uint256 carryUsed,
+        uint256 protocolFeeShares
+    );
+
+    /// @notice Emitted after an exact MYT donation funds the rebate reserve.
+    event RebateDonated(uint256 shares);
+
+    /// @notice Emitted when funded reserve shares cover a claim after fresh redemption falls short.
+    event RebateCoverReleased(uint256 shares);
+
     /// @notice Emitted when the protocol debt fee is updated.
     ///
     /// @param fee  The new protocol fee.
@@ -688,6 +738,9 @@ interface IAlchemistV3State {
     function lastRedemptionBlock() external view returns (uint256 block);
 
     function lastTransmuterTokenBalance() external view returns (uint256 balance);
+
+    /// @notice Funded MYT for borrower rebates and residual claim cover, excluded from borrower collateral.
+    function pendingRebateShares() external view returns (uint256 shares);
 
     function totalDebt() external view returns (uint256 debt);
 

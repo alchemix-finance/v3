@@ -24,7 +24,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     uint256 public constant ONE_Q128 = uint256(1) << 128;
 
     /// @inheritdoc IAlchemistV3Immutables
-    string public constant version = "3.0.0";
+    string public constant version = "3.1.0";
 
     /// @inheritdoc IAlchemistV3State
     address public admin;
@@ -113,7 +113,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     /// @dev Total debt retired through Transmuter-driven redemptions.
     uint256 private _totalRedeemedDebt;
 
-    /// @dev Total MYT shares removed from global accounting by redemptions and redemption fees.
+    /// @dev Total MYT shares removed from borrower accounting by redemptions and paid fees.
     uint256 private _totalRedeemedSharesOut;
 
     /// @dev Packed earmark weight used to track how much live unearmarked debt survives each earmark step.
@@ -126,7 +126,7 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     uint256 private _survivalAccumulator;
 
     /// @dev Total MYT shares currently assigned to open positions.
-    /// This intentionally excludes any unrelated MYT balance the contract may temporarily hold.
+    /// Excludes pending rebate reserves and unrelated MYT balances.
     uint256 private _mytSharesDeposited;
 
     /// @dev Physical, unspent Transmuter MYT not yet applied as cover in `_earmark()`.
@@ -143,6 +143,9 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
 
     /// @dev Fixed debt credit for cover which was spent before being applied in `_earmark()`.
     uint256 private _settledCoverDebt;
+
+    /// @inheritdoc IAlchemistV3State
+    uint256 public pendingRebateShares;
 
     uint256 private constant _REDEMPTION_INDEX_BITS = 129;
     uint256 private constant _REDEMPTION_INDEX_MASK = (uint256(1) << _REDEMPTION_INDEX_BITS) - 1;
@@ -657,12 +660,54 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
 
     /// @inheritdoc IAlchemistV3Actions
     function redeem(uint256 amount) external onlyTransmuter returns (uint256 sharesSent) {
+        (sharesSent,,) = _redeem(amount, 0);
+    }
+
+    /// @inheritdoc IAlchemistV3Actions
+    function redeemWithRebate(uint256 amount, uint256 rebateWad)
+        external
+        onlyTransmuter
+        returns (uint256 sharesSent, uint256 retainedShares, uint256 effectiveRedeemed)
+    {
+        return _redeem(amount, rebateWad);
+    }
+
+    /// @inheritdoc IAlchemistV3Actions
+    function donateRebate(uint256 shares) external onlyTransmuter {
+        if (shares == 0) return;
+
+        uint256 balanceBefore = TokenUtils.safeBalanceOf(myt, address(this));
+        TokenUtils.safeTransferFrom(myt, msg.sender, address(this), shares);
+        _checkState(TokenUtils.safeBalanceOf(myt, address(this)) == balanceBefore + shares);
+
+        // Fund a separate reserve without assigning it to borrowers or changing debt.
+        // The Transmuter synchronizes its final balance after completing the claim.
+        pendingRebateShares += shares;
+        emit RebateDonated(shares);
+    }
+
+    /// @inheritdoc IAlchemistV3Actions
+    function releaseRebateCover(uint256 shares) external onlyTransmuter returns (uint256 released) {
+        released = shares < pendingRebateShares ? shares : pendingRebateShares;
+        if (released == 0) return 0;
+
+        // The claim tries fresh redemption first so carry benefits borrowers before
+        // this reserve funds any remaining shortfall. No debt is retired here.
+        pendingRebateShares -= released;
+        TokenUtils.safeTransfer(myt, transmuter, released);
+        emit RebateCoverReleased(released);
+    }
+
+    /// @dev Retire gross debt while recording only the collateral charged to borrowers.
+    function _redeem(uint256 amount, uint256 rebateWad)
+        internal
+        returns (uint256 sharesSent, uint256 retainedShares, uint256 effectiveRedeemed)
+    {
+        _checkArgument(rebateWad <= FIXED_POINT_SCALAR);
         _earmark();
 
         uint256 liveEarmarked = cumulativeEarmarked;
         if (amount > liveEarmarked) amount = liveEarmarked;
-
-        uint256 effectiveRedeemed;
 
         if (liveEarmarked != 0 && amount != 0) {
             // ratioWanted = (liveEarmarked - amount) / liveEarmarked in Q128.128
@@ -729,24 +774,37 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
 
         lastRedemptionBlock = block.number;
 
-        // Use the effective redeemed amount everywhere downstream
-        sharesSent = convertDebtTokensToYield(effectiveRedeemed);
-        uint256 feeCollateral = sharesSent * protocolFee / BPS;
+        // Apply the rebate after the earmark clamp, excluding any additional debt
+        // retired by survival-ratio rounding. Transfer that excess as future cover.
+        uint256 grossShares = convertDebtTokensToYield(effectiveRedeemed);
+        if (rebateWad != 0) {
+            uint256 rebateBaseShares = effectiveRedeemed > amount ? convertDebtTokensToYield(amount) : grossShares;
+            // Favor borrowers at share-wei boundaries, matching the claim fee's rounding.
+            retainedShares = FixedPointMath.mulDivUp(rebateBaseShares, rebateWad, FIXED_POINT_SCALAR);
+        }
+        sharesSent = grossShares - retainedShares;
 
-        _totalRedeemedDebt += effectiveRedeemed;
-        _totalRedeemedSharesOut += sharesSent;
-
-        TokenUtils.safeTransfer(myt, transmuter, sharesSent);
-        _mytSharesDeposited -= sharesSent;
+        // Fund the payout from reserve first; carry never pays the DAO fee.
+        uint256 carryUsed = pendingRebateShares < sharesSent ? pendingRebateShares : sharesSent;
+        pendingRebateShares -= carryUsed;
+        uint256 borrowerDebit = sharesSent - carryUsed;
+        uint256 feeCollateral = FixedPointMath.mulDiv(sharesSent, protocolFee, BPS);
 
         // If the remaining tracked MYT cannot fully cover the protocol fee, skip the fee entirely.
-        if (feeCollateral <= _mytSharesDeposited) {
-            TokenUtils.safeTransfer(myt, protocolFeeReceiver, feeCollateral);
-            _mytSharesDeposited -= feeCollateral;
-            _totalRedeemedSharesOut += feeCollateral;
-        }
+        uint256 remainingShares = _mytSharesDeposited - borrowerDebit;
+        if (feeCollateral > remainingShares) feeCollateral = 0;
+        _mytSharesDeposited = remainingShares - feeCollateral;
+        borrowerDebit += feeCollateral;
+
+        // Preserve the baseline aggregate accounting, using only net borrower costs.
+        _totalRedeemedDebt += effectiveRedeemed;
+        _totalRedeemedSharesOut += borrowerDebit;
+
+        TokenUtils.safeTransfer(myt, transmuter, sharesSent);
+        if (feeCollateral != 0) TokenUtils.safeTransfer(myt, protocolFeeReceiver, feeCollateral);
 
         emit Redemption(effectiveRedeemed);
+        emit RedemptionWithRebate(effectiveRedeemed, sharesSent, retainedShares, carryUsed, feeCollateral);
     }
 
     /// @inheritdoc IAlchemistV3Actions
@@ -1752,12 +1810,13 @@ contract AlchemistV3 is IAlchemistV3, Initializable {
     }
     /// @dev Returns true if issued synthetics exceed global backing.
     ///      Backing mirrors Transmuter claim math:
-    ///      locked collateral in Alchemist + MYT shares currently held by Transmuter.
+    ///      locked borrower collateral + Transmuter MYT + the funded rebate reserve.
     function _isProtocolInBadDebt() internal view returns (bool) {
         if (totalSyntheticsIssued == 0) return false;
 
         uint256 transmuterShares = TokenUtils.safeBalanceOf(myt, address(transmuter));
-        uint256 backingUnderlying = _getTotalLockedUnderlyingValue() + convertYieldTokensToUnderlying(transmuterShares);
+        uint256 backingUnderlying =
+            _getTotalLockedUnderlyingValue() + convertYieldTokensToUnderlying(transmuterShares + pendingRebateShares);
         uint256 backingDebt = normalizeUnderlyingTokensToDebt(backingUnderlying);
 
         return totalSyntheticsIssued > backingDebt;
