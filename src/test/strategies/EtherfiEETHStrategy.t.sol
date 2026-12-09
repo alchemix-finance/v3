@@ -1465,7 +1465,9 @@ contract EtherfiEETHInvariantTest is E2EInvariantStrategyTest {
     }
 
     function getForkBlockNumber() internal pure override returns (uint256) {
-        return 24_595_012;
+        // ponytail: repinned 24_595_012 -> 26_589_646; the Ether.fi pool's maxWithdrawAmount()
+        // genuinely reverts with empty data at the old pin, reddening the whole invariant suite.
+        return 26_589_646;
     }
 
     function getAsset() internal pure override returns (address) {
