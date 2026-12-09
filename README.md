@@ -209,8 +209,6 @@ The release should include the following:
 
 ## Non-like-kind collateral
 
-See the [unlike-kind borrowing specification](NON_LIKE_KIND_BORROWING_SPEC.md) for behavior, accounting, configuration, and validation details.
-
 An Alchemist/Transmuter pair can value its MYT underlying in a different debt reference
 asset. For an ETH-MYT/alUSD pair, `params.underlyingToken` is WETH,
 `params.debtToken` is alUSD, and `params.debtReferenceToken` is USDC. Each pair still accepts
