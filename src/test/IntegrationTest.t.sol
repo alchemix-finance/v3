@@ -26,6 +26,7 @@ import {AlchemistV3Position} from "../AlchemistV3Position.sol";
 import {AlchemistV3PositionRenderer} from "../AlchemistV3PositionRenderer.sol";
 import {AlchemistETHVault} from "../AlchemistETHVault.sol";
 import {TokenUtils} from "../libraries/TokenUtils.sol";
+import {FixedPointMath} from "../libraries/FixedPointMath.sol";
 import {VaultV2} from "lib/vault-v2/src/VaultV2.sol";
 import {MYTTestHelper} from "./libraries/MYTTestHelper.sol";
 import {MockAlchemistAllocator} from "./mocks/MockAlchemistAllocator.sol";
@@ -580,7 +581,7 @@ contract IntegrationTest is Test {
         assertEq(debt, debtAmount);
 
         // Transmuter Cycle
-        vm.roll(block.number + 5_256_000);
+        vm.roll(vm.getBlockNumber() + 5_256_000);
 
         vm.startPrank(address(0xdad));
         transmuterLogic.claimRedemption(1);
@@ -588,8 +589,15 @@ contract IntegrationTest is Test {
 
         (collateral, debt, earmarked) = alchemist.getCDP(tokenId);
 
-        // 9% remaining since 90% was borrowed against initially + fee
-        assertApproxEqAbs(collateral, 100_000e18 - alchemist.convertDebtTokensToYield(debtAmount) - (alchemist.convertDebtTokensToYield(debtAmount) * 100 / 10_000), 1);
+        // The borrower keeps the Transmuter rebate. The Alchemist protocol fee
+        // applies only to the remaining shares actually sent to the Transmuter.
+        uint256 grossShares = alchemist.convertDebtTokensToYield(debtAmount);
+        uint256 retained = FixedPointMath.mulDivUp(
+            grossShares, transmuterLogic.transmutationFee() * transmuterLogic.rebateBps(), 100_000_000
+        );
+        uint256 netShares = grossShares - retained;
+        uint256 expectedDebit = netShares + netShares * alchemist.protocolFee() / 10_000;
+        assertApproxEqAbs(collateral, 100_000e18 - expectedDebit, 1);
 
         // Only remaining debt should be from the fees paid on debt
         assertApproxEqAbs(debt, 0, 1);
@@ -785,62 +793,30 @@ contract IntegrationTest is Test {
         SafeERC20.safeApprove(address(vault), address(alchemist), repayAmountC);
         
         // We must advance one block to avoid the `CannotRepayOnMintBlock` check on `repay`
-        vm.roll(block.number + 1);
+        vm.roll(vm.getBlockNumber() + 1);
         
-        alchemist.repay(repayAmountC, tokenId_C);
+        uint256 repayCoverShares = alchemist.repay(repayAmountC, tokenId_C);
         vm.stopPrank();
 
-        // [FIX]: 
-        // 2.5 ARRANGE: 
-        // The `repay` call sent 1e22 (repayAmountC) of MYT to the transmuter.
-        // We must simulate the transmuter calling setTransmuterTokenBalance
-        // to update Alchemist's `lastTransmuterTokenBalance` accounting.
-        // Otherwise, this 1e22 MYT will be counted as "cover" during `_earmark`
-        // and offset our simulated yield.
-        vm.startPrank(address(transmuterLogic));
-        alchemist.setTransmuterTokenBalance(repayAmountC);
-        vm.stopPrank();
+        // Repay already records this unearmarked repayment as live cover.
+        // A later graph window must exceed that cover to earmark additional debt.
+        assertEq(alchemist.lastTransmuterTokenBalance(), IERC20(address(vault)).balanceOf(address(transmuterLogic)));
 
         // 3. ARRANGE: Calculate the `amountToBurn` needed to trigger the vulnerability
         uint256 conversionFactor = 10**(TokenUtils.expectDecimals(alchemist.debtToken()) - TokenUtils.expectDecimals(alchemist.underlyingToken()));
         uint256 amountToBurn = conversionFactor - 1; // Key: amount is less than the conversion factor
 
         // 4. ARRANGE: Warp time forward significantly
-        vm.roll(block.number + 5_256_000 / 2); // Warp forward half a year
+        vm.roll(vm.getBlockNumber() + 5_256_000 / 2); // Advance half a transmutation period.
 
-        // 4.5 ARRANGE: Simulate Transmuter yield generation
-        // Explanation: This is a valid prerequisite for testing the AlchemistV3 vulnerability.
-        uint256 simulatedYieldInDebt = 10_000e18; // Simulate 10,000 alToken of yield
-
-        // Mock *any* call to the `queryGraph(uint256,uint256)` function
+        // Model enough redemption demand to consume the repayment cover and then
+        // earmark 10,000 additional debt. Cover is not new borrower redemption.
+        uint256 expectedNewEarmark = 10_000e18;
+        uint256 graphDemand = alchemist.convertYieldTokensToDebt(repayCoverShares) + expectedNewEarmark;
         vm.mockCall(
             address(transmuterLogic),
-            abi.encodeWithSelector(ITransmuter.queryGraph.selector, 0, 0), // Match any arguments
-            abi.encode(simulatedYieldInDebt) // The mocked return value
-        );
-        // Clear previous mocks, just keep this one
-        vm.clearMockedCalls(); 
-        vm.mockCall(
-            address(transmuterLogic),
-            abi.encodeWithSelector(ITransmuter.queryGraph.selector), // Match selector with no args (just in case)
-            abi.encode(simulatedYieldInDebt)
-        );
-        // **The most critical mock rule**:
-        // AlchemistV3 calls `queryGraph` with arguments
-        vm.mockCall(
-            address(transmuterLogic),
-            abi.encodeWithSelector(
-                ITransmuter.queryGraph.selector,
-                block.number, // lastEarmarkBlock + 1
-                block.number + 1  // block.number (inside burn)
-            ),
-            abi.encode(simulatedYieldInDebt)
-        );
-        // **Wildcard mock (most reliable)**
-        vm.mockCall(
-            address(transmuterLogic),
-            bytes4(keccak256("queryGraph(uint256,uint256)")),
-            abi.encode(simulatedYieldInDebt)
+            abi.encodeWithSelector(ITransmuter.queryGraph.selector),
+            abi.encode(graphDemand)
         );
 
         // 5. ACT: (Set the trap) User B burns a tiny amount of debt
@@ -856,8 +832,7 @@ contract IntegrationTest is Test {
         // 7. ARRANGE: (Trigger global event) Transmuter executes redeem
         uint256 earmarked = alchemist.cumulativeEarmarked();
         
-        // Assert Earmark was successful
-        assertTrue(earmarked > 0, "Earmark failed, no funds to redeem. Transmuter did not generate yield.");
+        assertApproxEqAbs(earmarked, expectedNewEarmark, 1, "repayment cover must offset only its own debt value");
 
        (uint256 collBefore, uint256 debtBefore, ) = alchemist.getCDP(tokenId_A);
 
@@ -951,8 +926,11 @@ contract IntegrationTest is Test {
 
         SafeERC20.safeApprove(address(alUSD), address(transmuterLogic), alchemist.totalSyntheticsIssued());
         transmuterLogic.createRedemption(IERC20(alUSD).balanceOf(address(0xdad)), address(0xdad));
-        vm.roll(block.number + transmuterLogic.timeToTransmute());
+        vm.roll(vm.getBlockNumber() + transmuterLogic.timeToTransmute());
         alchemist.poke(tokenIdFor0xDad);
+        uint256 expectedInventoryDebt = alchemist.convertYieldTokensToDebt(
+            alchemist.convertDebtTokensToYield(alchemist.totalSyntheticsIssued())
+        );
         uint256 stateBefore = vm.snapshotState();
         SafeERC20.safeTransfer(address(vault), address(transmuterLogic), 91e18);
 
@@ -961,7 +939,7 @@ contract IntegrationTest is Test {
         uint256 cumulativeEarmark_After_Claim_With_Transfer=alchemist.cumulativeEarmarked();
         uint256 totalDebt_After_Claim_With_Transfer=alchemist.totalDebt();
         uint256 totalSyntheticsIssued_After_Claim_With_Transfer=alchemist.totalSyntheticsIssued();
-        vm.roll(block.number + 1);
+        vm.roll(vm.getBlockNumber() + 1);
         vm.expectRevert(IllegalArgument.selector);
         uint256 leave = 1e12; // smallest unit that becomes >=1 underlying “microunit” in convertToAssets
         alchemist.withdraw(9.1e18 - leave, address(0xdad), tokenIdFor0xDad);
@@ -976,10 +954,13 @@ contract IntegrationTest is Test {
         assertLt(totalSyntheticsIssued_After_Claim_With_Transfer, 1e12);
         assertLt(totalSyntheticsIssued_After_Claim_Without_Transfer, 1e12);
 
-        assertEq(cumulativeEarmark_After_Claim_With_Transfer,90000000000000000009);
-        assertEq(totalDebt_After_Claim_With_Transfer,90000000000000000009);
+        // Inventory shares cannot represent the sub-underlying-unit debt remainder.
+        // That remainder is retired by the effective-debt redemption path; the
+        // inventory-covered debt stays on borrowers and keeps collateral locked.
+        assertEq(cumulativeEarmark_After_Claim_With_Transfer, expectedInventoryDebt);
+        assertEq(totalDebt_After_Claim_With_Transfer, expectedInventoryDebt);
 
-        vm.roll(block.number + 1);
+        vm.roll(vm.getBlockNumber() + 1);
         alchemist.withdraw(9.1e18 - leave, address(0xdad), tokenIdFor0xDad);
         vm.stopPrank();
     }

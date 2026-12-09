@@ -5,6 +5,9 @@ import {IAlchemistV3} from "./interfaces/IAlchemistV3.sol";
 import {ITransmuter} from "./interfaces/ITransmuter.sol";
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import {ERC721Enumerable} from "@openzeppelin/contracts/token/ERC721/extensions/ERC721Enumerable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {NFTMetadataGenerator} from "./libraries/NFTMetadataGenerator.sol";
 import {SafeCast} from "./libraries/SafeCast.sol";
 import {StakingGraph} from "./libraries/StakingGraph.sol";
@@ -17,7 +20,7 @@ import "./base/TransmuterErrors.sol";
 /// @title AlchemixV3 Transmuter
 ///
 /// @notice A contract which facilitates the exchange of alAssets to yield bearing assets.
-contract Transmuter is ITransmuter, ERC721Enumerable {
+contract Transmuter is ITransmuter, ERC721Enumerable, ReentrancyGuard {
     using StakingGraph for StakingGraph.Graph;
     using SafeCast for int256;
     using SafeCast for uint256;
@@ -37,6 +40,9 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
 
     /// @inheritdoc ITransmuter
     uint256 public transmutationFee;
+
+    /// @inheritdoc ITransmuter
+    uint256 public rebateBps;
 
     /// @inheritdoc ITransmuter
     uint256 public timeToTransmute;
@@ -74,6 +80,14 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
     /// @dev Nonce data used for minting of new nft positions.
     uint256 private _nonce;
 
+    struct ClaimFunding {
+        uint256 claimYield;
+        uint256 feeYield;
+        uint256 daoFeeYield;
+        uint256 rebateYield;
+        uint256 debtPaid;
+    }
+
     modifier onlyAdmin() {
         _checkArgument(msg.sender == admin);
         _;
@@ -89,6 +103,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
         syntheticToken = params.syntheticToken;
         timeToTransmute = params.timeToTransmute;
         transmutationFee = params.transmutationFee;
+        rebateBps = BPS;
         exitFee = params.exitFee;
         protocolFeeReceiver = params.feeReceiver;
         admin = msg.sender;
@@ -140,6 +155,13 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
     }
 
     /// @inheritdoc ITransmuter
+    function setRebateBps(uint256 value) external onlyAdmin {
+        _checkArgument(value >= 8_000 && value <= BPS);
+        rebateBps = value;
+        emit RebateBpsUpdated(value);
+    }
+
+    /// @inheritdoc ITransmuter
     function setExitFee(uint256 fee) external onlyAdmin {
         _checkArgument(fee <= BPS);
 
@@ -173,7 +195,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
     }
 
     /// @inheritdoc ITransmuter
-    function createRedemption(uint256 syntheticDepositAmount, address recipient) external {
+    function createRedemption(uint256 syntheticDepositAmount, address recipient) external nonReentrant {
         if (syntheticDepositAmount == 0) {
             revert DepositZeroAmount();
         }
@@ -206,7 +228,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
     }
 
     /// @inheritdoc ITransmuter
-    function claimRedemption(uint256 id) external returns (uint256 claimYield, uint256 feeYield, uint256 syntheticReturned, uint256 syntheticFee) {
+    function claimRedemption(uint256 id) external nonReentrant returns (uint256 claimYield, uint256 feeYield, uint256 syntheticReturned, uint256 syntheticFee) {
         StakingPosition storage position = _positions[id];
 
         if (position.maturationBlock == 0) {
@@ -234,7 +256,8 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
         address myt = alchemist.myt();
         uint256 yieldTokenBalance = TokenUtils.safeBalanceOf(myt, address(this));
 
-        uint256 backingUnderlying = alchemist.getTotalLockedUnderlyingValue() + alchemist.convertYieldTokensToUnderlying(yieldTokenBalance);
+        uint256 backingUnderlying = alchemist.getTotalLockedUnderlyingValue()
+            + alchemist.convertYieldTokensToUnderlying(yieldTokenBalance + alchemist.pendingRebateShares());
         uint256 backingDebt = alchemist.normalizeUnderlyingTokensToDebt(backingUnderlying);
         uint256 scaledTransmuted;
 
@@ -246,31 +269,13 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
                 : amountTransmuted;
         }
 
-        // If the contract has a balance of yield tokens from alchemist repayments then we only need to redeem partial or none from Alchemist earmarked
-        uint256 debtValue = alchemist.convertYieldTokensToDebt(yieldTokenBalance);
-        uint256 amountToRedeem = scaledTransmuted > debtValue ? scaledTransmuted - debtValue : 0;
-
-        uint256 redeemedShares = 0;
-        if (amountToRedeem > 0) {
-            redeemedShares = alchemist.redeem(amountToRedeem);
-        }
-
-        uint256 sharesAvailable = yieldTokenBalance + redeemedShares;
-        uint256 totalYield = alchemist.convertDebtTokensToYield(scaledTransmuted);
-        uint256 distributable = totalYield <= sharesAvailable ? totalYield : sharesAvailable;
-
-        // Split distributable amount. Round fee down. claimant gets the remainder.
-        feeYield = distributable * transmutationFee / BPS;
-        claimYield = distributable - feeYield;
-
-        uint256 debtPaid = alchemist.convertYieldTokensToDebt(distributable);
-        if (debtPaid > scaledTransmuted) {
-            debtPaid = scaledTransmuted;
-        }
+        ClaimFunding memory funding = _fundClaim(myt, yieldTokenBalance, scaledTransmuted);
+        claimYield = funding.claimYield;
+        feeYield = funding.feeYield;
 
         // Shortfall debt to offset if some amount of MYT cannot be paid to the user
         // We will return some synthetics instead of burning them all if this is the case
-        uint256 shortfallDebt = scaledTransmuted > debtPaid ? scaledTransmuted - debtPaid : 0;
+        uint256 shortfallDebt = scaledTransmuted - funding.debtPaid;
 
         syntheticFee = amountNottransmuted * exitFee / BPS;
         syntheticReturned = (amountNottransmuted - syntheticFee) + shortfallDebt;
@@ -281,7 +286,7 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
         if (blocksLeft > 0) _updateStakingGraph(-position.amount.toInt256() * BLOCK_SCALING_FACTOR / transmutationTime.toInt256(), blocksLeft);
 
         TokenUtils.safeTransfer(myt, msg.sender, claimYield);
-        TokenUtils.safeTransfer(myt, protocolFeeReceiver, feeYield);
+        TokenUtils.safeTransfer(myt, protocolFeeReceiver, funding.daoFeeYield);
 
         TokenUtils.safeTransfer(syntheticToken, msg.sender, syntheticReturned);
         TokenUtils.safeTransfer(syntheticToken, protocolFeeReceiver, syntheticFee);
@@ -302,8 +307,58 @@ contract Transmuter is ITransmuter, ERC721Enumerable {
         totalLocked -= position.amount;
 
         emit PositionClaimed(msg.sender, claimYield, syntheticReturned);
+        emit RedemptionFeeDistributed(id, feeYield, funding.rebateYield, funding.daoFeeYield);
 
         delete _positions[id];
+    }
+
+    /// @dev Debt relief includes collateral retained for borrowers. Redemption-index rounding
+    /// can retire slightly more debt than requested: surplus shares remain as Transmuter
+    /// cover, while the payout and synthetic burn are capped to this position's quote.
+    function _fundClaim(address myt, uint256 balance, uint256 scaledDebt) internal returns (ClaimFunding memory funding) {
+        uint256 quotedShares = alchemist.convertDebtTokensToYield(scaledDebt);
+        uint256 inventoryShares = quotedShares;
+        if (inventoryShares > balance) inventoryShares = balance;
+        uint256 inventoryDebt = alchemist.convertYieldTokensToDebt(inventoryShares);
+        if (inventoryDebt > scaledDebt) inventoryDebt = scaledDebt;
+
+        uint256 feeBps = transmutationFee;
+        uint256 rebateWad = feeBps * rebateBps * 1e10;
+        uint256 sharesSent;
+        uint256 retainedShares;
+        uint256 effectiveRedeemed;
+        if (scaledDebt > inventoryDebt) {
+            (sharesSent, retainedShares, effectiveRedeemed) = alchemist.redeemWithRebate(scaledDebt - inventoryDebt, rebateWad);
+        }
+
+        uint256 grossCovered = inventoryShares + sharesSent + retainedShares;
+        // Fresh redemptions get first use of the borrower reserve. Any remaining
+        // reserve can cover a claim whose earmarked debt was already repaid.
+        if (grossCovered < quotedShares) {
+            uint256 released = alchemist.releaseRebateCover(quotedShares - grossCovered);
+            grossCovered += released;
+            inventoryDebt += alchemist.convertYieldTokensToDebt(released);
+        }
+        if (grossCovered > quotedShares) grossCovered = quotedShares;
+        funding.feeYield = FixedPointMath.mulDivUp(grossCovered, feeBps, BPS);
+        // Favor borrowers by at most one share-wei, matching Alchemist retention.
+        // At a 100% rebate share this assigns every charged fee share to borrowers.
+        funding.rebateYield = FixedPointMath.mulDivUp(grossCovered, rebateWad, FIXED_POINT_SCALAR);
+        funding.daoFeeYield = funding.feeYield - funding.rebateYield;
+        funding.claimYield = grossCovered - funding.feeYield;
+        funding.debtPaid = inventoryDebt + effectiveRedeemed;
+        if (funding.debtPaid > scaledDebt) funding.debtPaid = scaledDebt;
+
+        // Fresh redemption caps its rebate base to the requested debt's share quote,
+        // so its retained amount cannot exceed this claim's total borrower allocation.
+        // Pull the inventory-funded remainder before claim payouts; the final balance
+        // sync settles spent cover and preserves any excess redemption shares.
+        uint256 donation = funding.rebateYield - retainedShares;
+        if (donation != 0) {
+            SafeERC20.forceApprove(IERC20(myt), address(alchemist), donation);
+            alchemist.donateRebate(donation);
+            _checkState(IERC20(myt).allowance(address(this), address(alchemist)) == 0);
+        }
     }
 
     /// @inheritdoc ITransmuter

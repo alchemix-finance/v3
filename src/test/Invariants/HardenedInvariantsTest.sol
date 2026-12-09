@@ -751,7 +751,7 @@ contract HardenedInvariantHandler is Test {
 
         uint256 transmuterYield = IERC20(alchemist.myt()).balanceOf(address(transmuterLogic));
         uint256 backingUnderlying = alchemist.getTotalLockedUnderlyingValue()
-            + alchemist.convertYieldTokensToUnderlying(transmuterYield);
+            + alchemist.convertYieldTokensToUnderlying(transmuterYield + alchemist.pendingRebateShares());
         uint256 backingDebt = alchemist.normalizeUnderlyingTokensToDebt(backingUnderlying);
 
         return totalSynthetics > backingDebt;
@@ -983,7 +983,7 @@ contract HardenedInvariantsTest is InvariantsTest {
 
     function invariantMYTTokenAccounting() public view {
         uint256 contractBalance = IERC20(alchemist.myt()).balanceOf(address(alchemist));
-        uint256 tracked = alchemist.getTotalDeposited();
+        uint256 tracked = alchemist.getTotalDeposited() + alchemist.pendingRebateShares();
 
         uint256 active;
         address[] memory senders = targetSenders();
@@ -993,7 +993,7 @@ contract HardenedInvariantsTest is InvariantsTest {
 
         uint256 drift = _absDiff(contractBalance, tracked);
         uint256 tolerance = _max(100, active * 4);
-        assertLe(drift, tolerance, "H3: MYT balance drift exceeds rounding tolerance");
+        assertLe(drift, tolerance, "H3: MYT balance != borrower collateral + rebate reserve");
     }
 
     function invariantPokeIdempotent() public {
