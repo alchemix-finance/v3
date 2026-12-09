@@ -7,9 +7,9 @@ interface ITransmuter {
     struct StakingPosition {
         // Amount staked.
         uint256 amount;
-        // Block when the position was opened
+        // Unix timestamp when the position was opened; legacy field name retained.
         uint256 startBlock;
-        // Time when the transmutation will be complete/claimable.
+        // Unix timestamp when the transmutation will be complete/claimable.
         uint256 maturationBlock;
     }
 
@@ -61,7 +61,7 @@ interface ITransmuter {
     /// At 10,000 bps the entire charged fee goes to borrowers, including rounding.
     function rebateBps() external view returns (uint256);
 
-    /// @notice Returns the current time to transmute (in blocks).
+    /// @notice Returns the current time to transmute (in seconds).
     function timeToTransmute() external view returns (uint256 transmutationTime);
 
     /// @notice Returns the total locked debt tokens in the transmuter adjusted for poked accounts.
@@ -113,7 +113,7 @@ interface ITransmuter {
     ///
     /// @notice `msg.sender` must be the admin or this call will revert with an {Unauthorized} error.
     ///
-    /// @param time    The new transmutation time.
+    /// @param time    The new transmutation time in seconds.
     function setTransmutationTime(uint256 time) external;
 
     /// @notice Sets the transmutation fee to `fee`.
@@ -176,10 +176,10 @@ interface ITransmuter {
         uint256 id
     ) external returns (uint256 claimYield, uint256 feeYield, uint256 syntheticReturned, uint256 syntheticFee);
 
-    /// @notice Queries the staking graph from `startBlock` to `endBlock`.
+    /// @notice Queries the staking graph over an inclusive Unix timestamp range; legacy parameter names retained.
     ///
-    /// @param startBlock   The block to start query from.
-    /// @param endBlock     The last block to query up to.
+    /// @param startBlock   The first Unix timestamp to query, in seconds.
+    /// @param endBlock     The last Unix timestamp to query, in seconds.
     ///
     /// @return totalValue  Total value of tokens needed to fulfill redemptions between `startBlock` and `endBlock`.
     function queryGraph(uint256 startBlock, uint256 endBlock) external view returns (uint256 totalValue);
@@ -230,7 +230,7 @@ interface ITransmuter {
 
     /// @dev Emitted when the transmutaiton time is updated.
     ///
-    /// @param time  The new transmutation time in blocks.
+    /// @param time  The new transmutation time in seconds.
     event TransmutationTimeUpdated(uint256 time);
 
     /// @dev Emitted when the transmutaiton fee is updated.

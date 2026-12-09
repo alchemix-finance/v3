@@ -338,6 +338,7 @@ contract InvariantsTest is Test {
         console2.log("block number ->", block.number + blocks);
 
         vm.roll(block.number + blocks);
+        vm.warp(vm.getBlockTimestamp() + blocks);
     }
 
     /* UTILS */

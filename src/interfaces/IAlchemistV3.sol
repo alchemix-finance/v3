@@ -751,8 +751,10 @@ interface IAlchemistV3State {
 
     function cumulativeEarmarked() external view returns (uint256 earmarked);
 
+    /// @notice Unix timestamp of the last earmark; legacy getter name retained.
     function lastEarmarkBlock() external view returns (uint256 block);
 
+    /// @notice Unix timestamp of the last redemption; legacy getter name retained.
     function lastRedemptionBlock() external view returns (uint256 block);
 
     function lastTransmuterTokenBalance() external view returns (uint256 balance);

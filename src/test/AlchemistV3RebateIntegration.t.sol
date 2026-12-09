@@ -55,7 +55,7 @@ contract RebateIntegrationVault is ERC20 {
 contract AlchemistV3RebateIntegrationTest is Test {
     address private constant ALICE = address(0xa11ce);
     address private constant DAO = address(0xfee);
-    uint256 private constant DURATION = 100;
+    uint256 private constant DURATION = 100 seconds;
 
     RebateIntegrationVault private vault;
     AlchemicTokenV3 private synthetic;
@@ -65,6 +65,7 @@ contract AlchemistV3RebateIntegrationTest is Test {
 
     function setUp() public {
         vm.roll(1000);
+        vm.warp(1000);
         _deploy(18);
         positionId = _open(2000e18, 1000e18);
     }
@@ -342,6 +343,8 @@ contract AlchemistV3RebateIntegrationTest is Test {
 
     function _repay(uint256 debt) private {
         vault.mint(ALICE, debt);
+        // Mint/repay guards still use block numbers, independently of scheduling.
+        vm.roll(vm.getBlockNumber() + 1);
         _advance(1);
         vm.prank(ALICE);
         alchemist.repay(debt, positionId);
@@ -363,8 +366,8 @@ contract AlchemistV3RebateIntegrationTest is Test {
         vm.stopPrank();
     }
 
-    function _advance(uint256 blocksElapsed) private {
-        vm.roll(vm.getBlockNumber() + blocksElapsed);
+    function _advance(uint256 secondsElapsed) private {
+        vm.warp(vm.getBlockTimestamp() + secondsElapsed);
     }
 
     function _deploy(uint8 collateralDecimals) private {
@@ -390,7 +393,9 @@ contract AlchemistV3RebateIntegrationTest is Test {
             protocolFeeReceiver: DAO,
             liquidatorFee: 300,
             repaymentFee: 0,
-            myt: address(vault)
+            myt: address(vault),
+            debtReferenceToken: address(collateral),
+            collateralPriceOracle: address(0)
         });
         alchemist = AlchemistV3(
             address(new TransparentUpgradeableProxy(address(new AlchemistV3()), address(this), abi.encodeWithSelector(AlchemistV3.initialize.selector, params)))

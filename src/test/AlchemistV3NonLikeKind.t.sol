@@ -95,7 +95,7 @@ contract AlchemistV3NonLikeKindTest is Test {
     uint256 private constant ONE = 1e18;
     uint256 private constant MIN_CR = 2e18;
     uint256 private constant TARGET_CR = 22e17;
-    uint256 private constant TRANSMUTATION_BLOCKS = 100;
+    uint256 private constant TRANSMUTATION_SECONDS = 100;
     address private constant ALICE = address(0xa11ce);
     address private constant BOB = address(0xb0b);
     address private constant LIQUIDATOR = address(0x11);
@@ -254,19 +254,120 @@ contract AlchemistV3NonLikeKindTest is Test {
 
     function test_NonLikeKind_ClaimFeesArePaidInCorrectShares() public {
         _deploy(18, 2e18, true);
-        _open(ALICE, 1000e18, 1000e18);
+        uint256 id = _open(ALICE, 1000e18, 1000e18);
         transmuter.setTransmutationFee(100);
         _stake(ALICE, 100e18);
         oracle.setPrice(4e18);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         vm.prank(ALICE);
         (uint256 received, uint256 fee, uint256 returned, uint256 exitFee) = transmuter.claimRedemption(1);
         assertEq(received, 2475e16);
         assertEq(fee, 25e16);
         assertEq(returned, 0);
         assertEq(exitFee, 0);
-        assertEq(vault.balanceOf(FEE_RECIPIENT), fee);
+        assertEq(vault.balanceOf(FEE_RECIPIENT), 0);
+        // The 0.25 MYT fee stays with the borrower at the default 100% rebate.
+        (uint256 shares, uint256 debt,) = alchemist.getCDP(id);
+        assertApproxEqAbs(shares, 97525e16, 1);
+        assertApproxEqAbs(debt, 900e18, 1);
+        assertEq(alchemist.getTotalDeposited(), 97525e16);
+        assertEq(alchemist.pendingRebateShares(), 0);
         assertEq(alchemist.totalSyntheticsIssued(), 900e18);
+        _assertRebateConservation();
+    }
+
+    function test_NonLikeKind_RebateCombinesInventoryAndFreshAtCurrentPrice() public {
+        _assertMixedRebateAtOraclePrice(18);
+    }
+
+    function test_NonLikeKind_SixDecimalRebateCombinesInventoryAndFreshAtCurrentPrice() public {
+        _assertMixedRebateAtOraclePrice(6);
+    }
+
+    function test_NonLikeKind_RebateReserveRepricesWithOracleAndOffsetsFreshCollateral() public {
+        _deploy(6, 2e18, true);
+        uint256 id = _open(ALICE, 1000e18, 1000e18);
+        transmuter.setTransmutationFee(100);
+        _repayForRebate(id, 50e18); // 50 MYT at price 2 retires 100 debt.
+        _stake(ALICE, 100e18);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
+        vm.prank(ALICE);
+        (uint256 firstPayout, uint256 firstFee, uint256 firstReturned,) = transmuter.claimRedemption(1);
+        assertEq(firstPayout, 495e17);
+        assertEq(firstFee, 5e17);
+        assertEq(firstReturned, 0);
+        assertEq(alchemist.pendingRebateShares(), 5e17);
+        assertEq(alchemist.getTotalDeposited(), 1000e18);
+        assertEq(alchemist.totalDebt(), 900e18);
+        _assertRebateConservation();
+
+        // The vault exchange rate stays fixed. The same 0.5 reserve shares now
+        // cover 0.5 debt, while the previously spent cover remains 100 debt.
+        oracle.setPrice(ONE);
+        _stake(ALICE, 100e18);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
+        vm.prank(ALICE);
+        (uint256 payout, uint256 fee, uint256 returned,) = transmuter.claimRedemption(2);
+        assertEq(payout, 99e18);
+        assertEq(fee, 1e18);
+        assertEq(returned, 0);
+        assertEq(alchemist.pendingRebateShares(), 0);
+        assertEq(alchemist.getTotalDeposited(), 9015e17); // 1000 - (99 - 0.5).
+        assertApproxEqAbs(alchemist.totalDebt(), 800e18, 1);
+        (uint256 shares, uint256 debt,) = alchemist.getCDP(id);
+        assertApproxEqAbs(shares, 9015e17, 1);
+        assertApproxEqAbs(debt, 800e18, 1);
+        assertEq(alchemist.totalSyntheticsIssued(), 800e18);
+        assertEq(vault.balanceOf(ALICE), 1485e17);
+        assertEq(vault.balanceOf(FEE_RECIPIENT), 0);
+        assertEq(vault.balanceOf(address(transmuter)), 0);
+        assertEq(transmuter.totalLocked(), 0);
+        _assertRebateConservation();
+    }
+
+    function test_NonLikeKind_RebateReserveCoversOracleLossAfterAllDebtIsRepaid() public {
+        _deploy(6, 2e18, true);
+        uint256 id = _open(ALICE, 1000e18, 199e18);
+        transmuter.setTransmutationFee(100);
+        _repayForRebate(id, 995e17); // 99.5 MYT at price 2 repays all 199 debt.
+        assertEq(alchemist.totalDebt(), 0);
+        _stake(ALICE, 100e18);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
+        vm.prank(ALICE);
+        (uint256 firstPayout, uint256 firstFee, uint256 firstReturned,) = transmuter.claimRedemption(1);
+        assertEq(firstPayout, 495e17);
+        assertEq(firstFee, 5e17);
+        assertEq(firstReturned, 0);
+        assertEq(vault.balanceOf(address(transmuter)), 495e17);
+        assertEq(alchemist.pendingRebateShares(), 5e17);
+        assertEq(alchemist.totalSyntheticsIssued(), 99e18);
+
+        // Inventory plus reserve is exactly 50 MYT. At price 0.99 it backs
+        // 49.5 debt against 99 issued, giving an exact 50% insolvency haircut.
+        // No borrower debt remains: the missing 0.5 MYT must use reserve cover.
+        oracle.setPrice(99e16);
+        _stake(ALICE, 99e18);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
+        vm.prank(ALICE);
+        (uint256 payout, uint256 fee, uint256 returned, uint256 exitFee) = transmuter.claimRedemption(2);
+        assertEq(payout, 495e17);
+        assertEq(fee, 5e17);
+        assertEq(returned, 0);
+        assertEq(exitFee, 0);
+        assertEq(alchemist.totalDebt(), 0);
+        assertEq(alchemist.cumulativeEarmarked(), 0);
+        assertEq(alchemist.totalSyntheticsIssued(), 0);
+        assertEq(transmuter.totalLocked(), 0);
+        assertEq(vault.balanceOf(address(transmuter)), 0);
+        assertEq(vault.balanceOf(ALICE), 99e18);
+        assertEq(vault.balanceOf(FEE_RECIPIENT), 0);
+        // The old reserve was released, then the new claim's fee funded it again.
+        assertEq(alchemist.pendingRebateShares(), 5e17);
+        assertEq(alchemist.getTotalDeposited(), 1000e18);
+        (uint256 shares, uint256 debt,) = alchemist.getCDP(id);
+        assertEq(shares, 1000e18);
+        assertEq(debt, 0);
+        _assertRebateConservation();
     }
 
     function test_NonLikeKind_OracleLossScalesClaimsByDebtValuedBacking() public {
@@ -274,7 +375,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         _open(ALICE, 100e18, 100e18);
         _stake(ALICE, 100e18);
         oracle.setPrice(5e17);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         // Backing is100 MYT *0.5 debt/MYT =50 debt against100 synthetics.
         vm.prank(ALICE);
         (uint256 received, uint256 fee, uint256 returned,) = transmuter.claimRedemption(1);
@@ -293,9 +394,11 @@ contract AlchemistV3NonLikeKindTest is Test {
         oracle.setPrice(1); // Positive price; a fractional native token is worth zero debt wei.
         assertEq(alchemist.getTotalLockedUnderlyingValue(), 1e12);
         assertEq(alchemist.normalizeUnderlyingTokensToDebt(1e12), 0);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         vm.mockCallRevert(
-            address(alchemist), abi.encodeWithSelector(AlchemistV3.redeem.selector), abi.encodeWithSignature("Error(string)", "unexpected redemption")
+            address(alchemist),
+            abi.encodeWithSelector(AlchemistV3.redeemWithRebate.selector),
+            abi.encodeWithSignature("Error(string)", "unexpected redemption")
         );
         vm.prank(ALICE);
         (uint256 received, uint256 fee, uint256 returned, uint256 exitFee) = transmuter.claimRedemption(1);
@@ -384,7 +487,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         _deploy(6, 2000e18, true);
         uint256 id = _open(ALICE, 1e12, 1e12);
         _stake(ALICE, 1e12);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         alchemist.poke(id);
         (, uint256 debtBefore, uint256 earmarkedBefore) = alchemist.getCDP(id);
         assertEq(earmarkedBefore, debtBefore);
@@ -448,7 +551,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         _deploy(18, ONE, false);
         uint256 aliceId = _open(ALICE, 100e18, 40e18);
         _stake(ALICE, 40e18);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         vm.prank(ALICE);
         (uint256 firstPayout,,,) = transmuter.claimRedemption(1);
         assertEq(firstPayout, 40e18);
@@ -463,7 +566,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         assertEq(bobDebt, 60e18);
         assertEq(bobEarmarked, 0);
         _stake(BOB, 60e18);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
 
         // The next full earmark is still prospective: its boundary is not stored yet.
         assertEq(alchemist.cumulativeEarmarked(), 0);
@@ -587,7 +690,7 @@ contract AlchemistV3NonLikeKindTest is Test {
             ITransmuter.TransmuterInitializationParams({
                 syntheticToken: address(synthetic),
                 feeReceiver: FEE_RECIPIENT,
-                timeToTransmute: TRANSMUTATION_BLOCKS,
+                timeToTransmute: TRANSMUTATION_SECONDS,
                 transmutationFee: 0,
                 exitFee: 0,
                 graphSize: 100_000
@@ -647,6 +750,55 @@ contract AlchemistV3NonLikeKindTest is Test {
         vm.stopPrank();
     }
 
+    function _assertMixedRebateAtOraclePrice(uint8 collateralDecimals) private {
+        _deploy(collateralDecimals, 2e18, true);
+        uint256 id = _open(ALICE, 1000e18, 1000e18);
+        transmuter.setTransmutationFee(100);
+        _repayForRebate(id, 50e18);
+        _stake(ALICE, 300e18);
+        oracle.setPrice(4e18);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
+        vm.prank(ALICE);
+        (uint256 payout, uint256 fee, uint256 returned, uint256 exitFee) = transmuter.claimRedemption(1);
+
+        // 50 inventory MYT now cover 200 debt. Fresh redemption retires the
+        // remaining 100 debt for 25 MYT, retaining 0.25 MYT for the borrower.
+        // The 0.5 MYT inventory fee is separately funded rebate reserve.
+        assertEq(payout, 7425e16);
+        assertEq(fee, 75e16);
+        assertEq(returned, 0);
+        assertEq(exitFee, 0);
+        assertEq(alchemist.pendingRebateShares(), 5e17);
+        assertEq(alchemist.getTotalDeposited(), 97525e16);
+        assertApproxEqAbs(alchemist.totalDebt(), 800e18, 1);
+        (uint256 shares, uint256 debt,) = alchemist.getCDP(id);
+        assertApproxEqAbs(shares, 97525e16, 1);
+        assertApproxEqAbs(debt, 800e18, 1);
+        assertEq(alchemist.totalSyntheticsIssued(), 700e18);
+        assertEq(vault.balanceOf(ALICE), payout);
+        assertEq(vault.balanceOf(FEE_RECIPIENT), 0);
+        assertEq(vault.balanceOf(address(transmuter)), 0);
+        assertEq(transmuter.totalLocked(), 0);
+        _assertRebateConservation();
+    }
+
+    function _repayForRebate(uint256 id, uint256 shares) private {
+        vault.mint(ALICE, shares);
+        vm.roll(vm.getBlockNumber() + 1);
+        vm.prank(ALICE);
+        alchemist.repay(shares, id);
+    }
+
+    function _assertRebateConservation() private view {
+        assertEq(vault.balanceOf(address(alchemist)), alchemist.getTotalDeposited() + alchemist.pendingRebateShares());
+        assertEq(synthetic.totalSupply(), alchemist.totalSyntheticsIssued());
+        assertEq(vault.allowance(address(transmuter), address(alchemist)), 0);
+        assertEq(
+            vault.totalSupply(),
+            vault.balanceOf(address(alchemist)) + vault.balanceOf(address(transmuter)) + vault.balanceOf(ALICE) + vault.balanceOf(FEE_RECIPIENT)
+        );
+    }
+
     function _claimWithInventory(uint256 repaidDebt, uint256 finalPrice) private {
         _deploy(18, 2e18, true);
         uint256 id = _open(ALICE, 1000e18, 1000e18);
@@ -665,7 +817,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         uint256 beforeDebt = alchemist.totalDebt();
         uint256 beforeCollateral = alchemist.getTotalDeposited();
         uint256 expectedShares = 300e18 * ONE / finalPrice;
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         vm.prank(ALICE);
         (uint256 received, uint256 fee, uint256 returned, uint256 exitFee) = transmuter.claimRedemption(1);
         assertEq(received, expectedShares);
@@ -691,7 +843,7 @@ contract AlchemistV3NonLikeKindTest is Test {
         alchemist.withdraw(10e18, ALICE, id);
         vm.stopPrank();
         _stake(ALICE, 10e18);
-        vm.roll(block.number + TRANSMUTATION_BLOCKS);
+        vm.warp(vm.getBlockTimestamp() + TRANSMUTATION_SECONDS);
         vm.prank(ALICE);
         transmuter.claimRedemption(1);
         (uint256 shares, uint256 debt, uint256 earmarked) = alchemist.getCDP(id);

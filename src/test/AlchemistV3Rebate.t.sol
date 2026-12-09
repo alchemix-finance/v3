@@ -214,7 +214,7 @@ contract AlchemistV3RebateTest is AlchemistV3TestBase {
 
     function _earmarkAll(uint256 id) internal {
         vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(type(uint256).max));
-        vm.roll(vm.getBlockNumber() + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
         alchemist.poke(id);
     }
 

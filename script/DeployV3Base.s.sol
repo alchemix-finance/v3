@@ -74,7 +74,7 @@ contract DeployV3BaseScript is Script {
         ITransmuter.TransmuterInitializationParams memory transmuterParams = ITransmuter.TransmuterInitializationParams({
             syntheticToken: alAsset,
             feeReceiver: protocolFeeReceiver,
-            timeToTransmute: 1_209_600, // 28 days at Base 2s block time (param is in blocks: block.number + timeToTransmute)
+            timeToTransmute: 28 days, // Timestamp-based transmutation duration.
             transmutationFee: 0,
             exitFee: 100, // 1% (BPS)
             graphSize: 365 days
@@ -306,7 +306,7 @@ contract DeployV3BaseScript is Script {
         require(usdcVault.performanceFeeRecipient() == protocolFeeReceiver);
         require(usdcAlchemist.depositCap() == 5_000_000e6);
         require(usdcTransmuter.depositCap() == uint256(type(int256).max));
-        require(usdcTransmuter.timeToTransmute() == 1_209_600); // 28 days in 2s
+        require(usdcTransmuter.timeToTransmute() == 28 days);
         require(usdcVault.owner() == newOwner);
         require(usdcVault.curator() == address(curator));
         require(usdcVault.isAllocator(address(usdcAllocator)));

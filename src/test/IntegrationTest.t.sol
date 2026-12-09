@@ -317,7 +317,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        moveTime(5_256_000);
 
         (uint256 collateral, uint256 debt, uint256 earmarked) = alchemist.getCDP(tokenId);
 
@@ -356,7 +356,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        moveTime(5_256_000 / 2);
 
         (uint256 collateral, uint256 debt, uint256 earmarked) = alchemist.getCDP(tokenId);
 
@@ -397,7 +397,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        moveTime(5_256_000 / 2);
 
         (uint256 collateral, uint256 debt, uint256 earmarked) = alchemist.getCDP(tokenId);
 
@@ -437,7 +437,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        moveTime(5_256_000 / 2);
 
         (uint256 collateral, uint256 debt, uint256 earmarked) = alchemist.getCDP(tokenId);
 
@@ -516,7 +516,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        moveTime(5_256_000 / 2);
 
         vm.startPrank(address(0xbeef));
         IERC20(alUSD).approve(address(alchemist), maxBorrow);
@@ -551,7 +551,7 @@ contract IntegrationTest is Test {
         transmuterLogic.createRedemption(debtAmount, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        moveTime(5_256_000);
 
         vm.startPrank(address(0xbeef));
         IERC20(alUSD).approve(address(alchemist), maxBorrow);
@@ -581,7 +581,7 @@ contract IntegrationTest is Test {
         assertEq(debt, debtAmount);
 
         // Transmuter Cycle
-        vm.roll(vm.getBlockNumber() + 5_256_000);
+        moveTime(5_256_000);
 
         vm.startPrank(address(0xdad));
         transmuterLogic.claimRedemption(1);
@@ -606,7 +606,6 @@ contract IntegrationTest is Test {
     }
 
     function testAudit_Sync_IncorrectEarmarkWeightUpdate() external {
-        uint256 bn = block.number;
         // 1. Add collateral and mints 10,000 alUSD as debt
         vm.startPrank(address(0xbeef));
         IERC20(address(vault)).approve(address(alchemist), 100_000e18);
@@ -619,11 +618,11 @@ contract IntegrationTest is Test {
         IERC20(alUSD).approve(address(transmuterLogic), 1000e18);
         transmuterLogic.createRedemption(1000e18, address(0xdad));
         vm.stopPrank();
-        vm.roll(bn += 5_256_000);
+        moveTime(5_256_000);
         // 3. Claim redemption
         vm.prank(address(0xdad));
         transmuterLogic.claimRedemption(1);
-        vm.roll(bn += 1);
+        moveTime(1);
         // 4. Update debt and earmark
         vm.prank(address(0xbeef));
         alchemist.poke(tokenId);
@@ -635,7 +634,7 @@ contract IntegrationTest is Test {
         IERC20(alUSD).approve(address(transmuterLogic), 1000e18);
         transmuterLogic.createRedemption(1000e18, address(0xdad));
         vm.stopPrank();
-        vm.roll(bn += 5_256_000);
+        moveTime(5_256_000);
         // 6. Update debt and earmark
         vm.prank(address(0xbeef));
         alchemist.poke(tokenId);
@@ -644,7 +643,7 @@ contract IntegrationTest is Test {
         IERC20(alUSD).approve(address(transmuterLogic), 1000e18);
         transmuterLogic.createRedemption(1000e18, address(0xdad));
         vm.stopPrank();
-        vm.roll(bn += 5_256_000);
+        moveTime(5_256_000);
         // 8. Update debt and earmark
         vm.prank(address(0xbeef));
         alchemist.poke(tokenId);
@@ -685,9 +684,9 @@ contract IntegrationTest is Test {
 
     }
 
-    function moveTime(uint256 blocks) internal {
-        vm.warp(block.timestamp+blocks*12);
-        vm.roll(block.number+blocks);
+    function moveTime(uint256 elapsedSeconds) internal {
+        vm.warp(vm.getBlockTimestamp() + elapsedSeconds);
+        vm.roll(vm.getBlockNumber() + elapsedSeconds);
     }
 
     function printState(address user, string memory message) internal {
@@ -743,8 +742,8 @@ contract IntegrationTest is Test {
         vault.transfer(address(transmuterLogic), 50e18);
         vm.stopPrank();
 
-        // make sure _earmark can run in a new block
-        vm.roll(block.number + 1);
+        // Make sure timestamp-based earmarking observes the donated cover.
+        moveTime(1);
 
         // IMPORTANT: force Alchemist to observe the cover *before* the redemption exists
         alchemist.poke(tokenId);
@@ -807,7 +806,7 @@ contract IntegrationTest is Test {
         uint256 amountToBurn = conversionFactor - 1; // Key: amount is less than the conversion factor
 
         // 4. ARRANGE: Warp time forward significantly
-        vm.roll(vm.getBlockNumber() + 5_256_000 / 2); // Advance half a transmutation period.
+        moveTime(5_256_000 / 2); // Advance half the transmutation term
 
         // Model enough redemption demand to consume the repayment cover and then
         // earmark 10,000 additional debt. Cover is not new borrower redemption.
@@ -926,7 +925,7 @@ contract IntegrationTest is Test {
 
         SafeERC20.safeApprove(address(alUSD), address(transmuterLogic), alchemist.totalSyntheticsIssued());
         transmuterLogic.createRedemption(IERC20(alUSD).balanceOf(address(0xdad)), address(0xdad));
-        vm.roll(vm.getBlockNumber() + transmuterLogic.timeToTransmute());
+        moveTime(transmuterLogic.timeToTransmute());
         alchemist.poke(tokenIdFor0xDad);
         uint256 expectedInventoryDebt = alchemist.convertYieldTokensToDebt(
             alchemist.convertDebtTokensToYield(alchemist.totalSyntheticsIssued())

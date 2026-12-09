@@ -403,6 +403,7 @@ contract CrucibleTest is InvariantsTest {
         uint256 tid = IERC721Enumerable(address(transmuterLogic)).tokenOfOwnerByIndex(onBehalf, 0);
 
         vm.roll(block.number + 10000);
+        vm.warp(vm.getBlockTimestamp() + 10_000);
         vm.startPrank(onBehalf);
         transmuterLogic.claimRedemption(tid);
         vm.stopPrank();
@@ -634,6 +635,7 @@ contract CrucibleTest is InvariantsTest {
         if (wasBadDebt) badDebtEvents++;
 
         vm.roll(block.number + 10000);
+        vm.warp(vm.getBlockTimestamp() + 10_000);
 
         vm.prank(onBehalf);
         transmuterLogic.claimRedemption(tid);

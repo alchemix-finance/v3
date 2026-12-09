@@ -440,7 +440,9 @@ contract AlchemistV3PerformanceFeeTest is Test {
 
         uint256 redemptionTokenId = IERC721Enumerable(address(transmuter)).tokenOfOwnerByIndex(user, 0);
         ITransmuter.StakingPosition memory pos = transmuter.getPosition(redemptionTokenId);
-        vm.roll(pos.maturationBlock);
+        if (vm.getBlockTimestamp() < pos.maturationBlock) {
+            vm.warp(pos.maturationBlock);
+        }
 
         uint256 transmuterBalanceBefore = IERC20(address(vault)).balanceOf(address(transmuter));
 

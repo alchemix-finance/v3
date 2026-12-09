@@ -313,6 +313,12 @@ abstract contract AlchemistV3TestBase is Test {
 }
 
 contract AlchemistV3Test is AlchemistV3TestBase {
+    /// @dev Preserve legacy scheduling scenarios at one elapsed second per advanced block.
+    function _advanceBlocksAndTime(uint256 nextBlock) internal {
+        vm.warp(vm.getBlockTimestamp() + nextBlock - vm.getBlockNumber());
+        vm.roll(nextBlock);
+    }
+
     function test_Liquidate_and_ForceRepay_Global_MYTSharesDeposited_Updated() external {
         uint256 amount = 200_000e18; // 200,000 yvdai
         // uint256 protocolFee = 100; // 10%
@@ -347,8 +353,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         uint256 transmuterPreviousBalance = IERC20(address(vault)).balanceOf(address(transmuterLogic));
 
-        // skip to a future block. Lets say 60% of the way through the transmutation period (5_256_000 blocks)
-        vm.roll(block.number + (5_256_000 * 60 / 100));
+        // Advance time. Lets say 60% of the way through the transmutation period (5_256_000 seconds)
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 * 60 / 100));
 
         // Earmarked debt should be 60% of the total debt
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -1441,7 +1447,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         (uint256 collateral, uint256 userDebt,) = alchemist.getCDP(tokenId);
 
@@ -1480,7 +1486,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
 
         (uint256 collateral, uint256 userDebt,) = alchemist.getCDP(tokenId);
 
@@ -1527,7 +1533,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         vm.startPrank(address(0xdad));
         transmuterLogic.claimRedemption(1);
@@ -1572,7 +1578,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
 
         vm.startPrank(address(0xdad));
         transmuterLogic.claimRedemption(1);
@@ -1678,7 +1684,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         vm.prank(address(0xbeef));
         alchemist.repay(25e18, tokenId);
@@ -1710,7 +1716,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         vm.prank(address(0xbeef));
         alchemist.repay(25e18, tokenId);
@@ -1740,7 +1746,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
 
         vm.prank(address(0xbeef));
         alchemist.repay(25e18, tokenId);
@@ -1774,8 +1780,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.prank(address(transmuterLogic));
         alchemist.setTransmuterTokenBalance(initialTransmuterBalance);
 
-        vm.roll(block.number + transmutationTime);
-        uint256 firstWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, block.number);
+        _advanceBlocksAndTime(vm.getBlockNumber() + transmutationTime);
+        uint256 firstWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, vm.getBlockTimestamp());
         alchemist.poke(tokenId);
 
         (, uint256 debtAfterFirstWindow, uint256 earmarkedAfterFirstWindow) = alchemist.getCDP(tokenId);
@@ -1809,8 +1815,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         // The next real graph window should earmark normally without an extra transmuter sync call.
         vm.prank(address(0xbeef));
         transmuterLogic.createRedemption(earmarkedAfterFirstWindow, address(0xbeef));
-        vm.roll(block.number + transmutationTime);
-        uint256 secondWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, block.number);
+        _advanceBlocksAndTime(vm.getBlockNumber() + transmutationTime);
+        uint256 secondWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, vm.getBlockTimestamp());
         assertGt(secondWindowDemand, 0, "second graph window should have demand");
         alchemist.poke(tokenId);
         assertApproxEqAbs(
@@ -1844,7 +1850,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.prank(address(transmuterLogic));
         alchemist.setTransmuterTokenBalance(initialTransmuterBalance);
 
-        vm.roll(block.number + transmutationTime);
+        _advanceBlocksAndTime(vm.getBlockNumber() + transmutationTime);
         alchemist.poke(tokenId);
 
         (, , uint256 firstWindowEarmark) = alchemist.getCDP(tokenId);
@@ -1872,8 +1878,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
             "claim should resync the transmuter balance snapshot to the surviving cover"
         );
 
-        vm.roll(block.number + transmutationTime);
-        uint256 secondWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, block.number);
+        _advanceBlocksAndTime(vm.getBlockNumber() + transmutationTime);
+        uint256 secondWindowDemand = transmuterLogic.queryGraph(alchemist.lastEarmarkBlock() + 1, vm.getBlockTimestamp());
         assertGt(secondWindowDemand, 0, "second graph window should have demand");
 
         alchemist.poke(tokenId);
@@ -1922,7 +1928,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
             abi.encode(settledCoverDebt + uncoveredDemand)
         );
 
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(tokenId);
 
         assertApproxEqAbs(
@@ -2092,7 +2098,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + (5_256_000));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000));
 
         // Will fail since all debt is earmarked and cannot be repaid with burn
         vm.startPrank(address(0xbeef));
@@ -2127,7 +2133,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + (5_256_000 / 2));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 / 2));
 
         vm.startPrank(address(0xbeef));
         SafeERC20.safeApprove(address(alToken), address(alchemist), amount / 2);
@@ -2159,7 +2165,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + (5_256_000 / 2));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 / 2));
 
         vm.startPrank(address(0xbeef));
         SafeERC20.safeApprove(address(alToken), address(alchemist), amount / 2);
@@ -2808,7 +2814,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         (uint256 deposited, uint256 userDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
 
@@ -2855,7 +2861,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + (5_256_000 / 2));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 / 2));
 
         (uint256 deposited, uint256 userDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
 
@@ -3082,8 +3088,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         uint256 transmuterPreviousBalance = IERC20(address(vault)).balanceOf(address(transmuterLogic));
 
-        // skip to a future block. Lets say 60% of the way through the transmutation period (5_256_000 blocks)
-        vm.roll(block.number + (5_256_000 * 60 / 100));
+        // Advance time. Lets say 60% of the way through the transmutation period (5_256_000 seconds)
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 * 60 / 100));
 
         // Earmarked debt should be 60% of the total debt
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3204,7 +3210,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         // increasing yeild token suppy by 1200 bps or 12% while keeping the unederlying supply unchanged
         uint256 modifiedVaultSupply = (initialVaultSupply * 1200 / 10_000) + initialVaultSupply;
         IMockYieldToken(mockStrategyYieldToken).updateMockTokenSupply(modifiedVaultSupply);
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         // let another user liquidate the previous user position
         vm.startPrank(externalUser);
         alchemist.liquidate(tokenIdFor0xBeef);
@@ -3240,10 +3246,10 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(mintAmount, anotherExternalUser);
         vm.stopPrank();
 
-        // skip to a future block. Lets say 5% of the way through the transmutation period (5_256_000 blocks)
+        // Advance time. Lets say 5% of the way through the transmutation period (5_256_000 seconds)
         // This should result in the account still being undercollateralized, if the liquidation collateralization ratio is 100/95
         // Which means the minimum amount of collateral needed to reduce collateral/debt by is ~ > 5% of the collateral
-        vm.roll(block.number + (5_256_000 * 5 / 100));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 * 5 / 100));
 
         // Earmarked debt should be 60% of the total debt
         (, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3375,7 +3381,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.stopPrank();
 
         // Advance ~5% through the transmutation period so only a small portion is earmarked
-        vm.roll(block.number + (5_256_000 * 5 / 100));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 * 5 / 100));
 
         // Verify earmarked debt exists
         (, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3517,8 +3523,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         uint256 transmuterPreviousBalance = IERC20(address(vault)).balanceOf(address(transmuterLogic));
 
-        // skip to a future block. Lets say 60% of the way through the transmutation period (5_256_000 blocks)
-        vm.roll(block.number + (5_256_000 * 60 / 100));
+        // Advance time. Lets say 60% of the way through the transmutation period (5_256_000 seconds)
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 * 60 / 100));
 
         // Earmarked debt should be 60% of the total debt
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3645,8 +3651,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         uint256 transmuterPreviousBalance = IERC20(address(vault)).balanceOf(address(transmuterLogic));
 
-        // skip to a future block. Lets say 100% of the way through the transmutation period (5_256_000 blocks)
-        vm.roll(block.number + 5_256_000);
+        // Advance time. Lets say 100% of the way through the transmutation period (5_256_000 seconds)
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         // Earmarked debt should be 100% of the total debt
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3764,7 +3770,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         // increasing yeild token suppy by 9900 bps or 99% while keeping the unederlying supply unchanged
         uint256 modifiedVaultSupply = (initialVaultSupply * (10_000 * FIXED_POINT_SCALAR) / 10_000) + initialVaultSupply;
         IMockYieldToken(mockStrategyYieldToken).updateMockTokenSupply(modifiedVaultSupply);
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         // let another user liquidate the previous user position
         vm.startPrank(externalUser);
 
@@ -3809,8 +3815,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         uint256 transmuterPreviousBalance = IERC20(address(vault)).balanceOf(address(transmuterLogic));
 
-        // skip to a future block. Lets say 100% of the way through the transmutation period (5_256_000 blocks)
-        vm.roll(block.number + (5_256_000));
+        // Advance time. Lets say 100% of the way through the transmutation period (5_256_000 seconds)
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000));
 
         // Earmarked debt should be 100% of the total debt
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -3998,7 +4004,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.stopPrank();
 
         // Roll forward ~50% of the transmutation period to get partial earmarking
-        vm.roll(block.number + (5_256_000 / 2));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000 / 2));
 
         (uint256 prevCollateral, uint256 prevDebt, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
         require(earmarked > 0 && earmarked < prevDebt, "Should have partial earmarked debt");
@@ -4482,13 +4488,13 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(transmuterRedemptionAmount, address(0xdad));
         vm.stopPrank();
         // --- Advance time to allow earmarking ---
-        vm.roll(block.number + 100); // Advance some blocks
+        _advanceBlocksAndTime(vm.getBlockNumber() + 100); // Advance 100 seconds and blocks
         // --- 0xbeef fully repays debt ---
         vm.startPrank(address(0xbeef));
         uint256 preRepayBalance = vault.balanceOf(address(0xbeef));
         alchemist.repay(yieldToRepayFullDebt, tokenId);
         vm.stopPrank();
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(tokenId);
     }
 
@@ -4515,7 +4521,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(amountToRedeem2, address(0xdad));
         vm.stopPrank();
         // lets full mature the redemption
-        vm.roll(block.number + (5_256_000) + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000) + 1);
         // create global system bad debt
         // modify yield token price via modifying underlying token supply
         (uint256 prevCollateral, uint256 prevDebt,) = alchemist.getCDP(tokenIdFor0xBeef);
@@ -4567,7 +4573,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         SafeERC20.safeApprove(address(alToken), address(transmuterLogic), 50e18);
         transmuterLogic.createRedemption(50e18, address(0xdad));
         vm.stopPrank();
-        vm.roll(block.number + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
         uint256 synctectiAssetBefore = alchemist.totalSyntheticsIssued();
         vm.startPrank(address(0xdad));
         vault.transfer(address(transmuterLogic), amount);
@@ -4600,11 +4606,11 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         // This sends yield tokens to the transmuter and reduces total debt.
         // It does not affect what is in the queryGraph.
         vm.startPrank(user);
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.repay(1, tokenId);
         vm.stopPrank();
         // 4. Let the claim mature.
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         vm.startPrank(address(0xdad));
         transmuterLogic.claimRedemption(1);
         vm.stopPrank();
@@ -4613,7 +4619,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         alchemist.poke(tokenId);
         alchemist.withdraw(1, user, tokenId);
         alchemist.mint(tokenId, 1, user);
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.repay(1, tokenId);
         vm.stopPrank();
         alchemist.getCDP(tokenId);
@@ -4637,7 +4643,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(maxBorrowable, redeemer);
         vm.stopPrank();
         // Advance time to complete redemption
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         // Claim Redemption
         vm.startPrank(redeemer);
         transmuterLogic.claimRedemption(1);
@@ -4669,7 +4675,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         alchemist.mint(tokenIdFor0xBeef, alchemist.totalValue(tokenIdFor0xBeef) * FIXED_POINT_SCALAR / minimumCollateralization, address(0xbeef));
         vm.stopPrank();
         //skip a block to be able to repay
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         //admit increase minimumCollateralization
         vm.startPrank(alOwner);
         alchemist.setGlobalMinimumCollateralization(uint256(FIXED_POINT_SCALAR * FIXED_POINT_SCALAR) / 88e16);
@@ -4689,7 +4695,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         alToken.approve(address(transmuterLogic), alTokenBalanceBeef / 2);
         transmuterLogic.createRedemption(alTokenBalanceBeef / 2, address(0xbeef));
         //make sure redemption can be claimed in full
-        vm.roll(block.number + 6_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 6_256_000);
         transmuterLogic.claimRedemption(1);
     }
 
@@ -4737,7 +4743,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.stopPrank();
         // Step 3: User2 repays all debts
         console.log("Step 3: User2 repays all debts");
-        vm.roll(block.number + 1000); // Simulate time passing
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1000); // Simulate time passing
         vm.startPrank(address(0xdad));
         SafeERC20.safeApprove(address(vault), address(alchemist), repayAmount);
         alchemist.repay(repayAmount, tokenIdForUser2);
@@ -4787,7 +4793,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.setTransmutationFee(0);
         vm.stopPrank();
         // Advance time to complete redemption
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         // Mimick bad debt
         IMockYieldToken(mockStrategyYieldToken).siphon(5e17);
@@ -4819,7 +4825,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         for (uint256 i = 1; i < 4; i++) {
             transmuterLogic.createRedemption(1e18, address(0xbeef));
         }
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         for (uint256 i = 1; i < 4; i++) {
             transmuterLogic.claimRedemption(i);
         }
@@ -4837,9 +4843,9 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         SafeERC20.safeApprove(address(alToken), address(transmuterLogic), 50e18);
         transmuterLogic.createRedemption(50e18, address(0xbeef));
         vm.stopPrank();
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(tokenId);
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         vm.prank(address(0xbeef));
         alchemist.repay(25e18, tokenId);
     }
@@ -4982,7 +4988,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         SafeERC20.safeApprove(address(alToken), address(transmuterLogic), mintAmount);
         transmuterLogic.createRedemption(mintAmount, anotherExternalUser);
         vm.stopPrank();
-        vm.roll(block.number + (5_256_000));
+        _advanceBlocksAndTime(vm.getBlockNumber() + (5_256_000));
         // modify yield token price via modifying underlying token supply
         uint256 initialVaultSupply = IERC20(address(mockStrategyYieldToken)).totalSupply();
         IMockYieldToken(mockStrategyYieldToken).updateMockTokenSupply(initialVaultSupply);
@@ -5034,7 +5040,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         alchemist.mint(tokenIdFor0xdad, 100e18, address(0xdad));
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 * 2 / 5);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 * 2 / 5);
 
         alchemist.poke(tokenIdFor0xdad);
         alchemist.poke(tokenIdFor0xBeef);
@@ -5047,7 +5053,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.claimRedemption(2);
         vm.stopPrank();
 
-        vm.roll(block.number + 5_256_000 / 10);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 10);
 
         // The second redemption
         vm.startPrank(address(0xbbbb));
@@ -5078,14 +5084,14 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         // Create redemption for 1_000 alUSD and claim
         transmuterLogic.createRedemption(100e18, address(0xdad));
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         transmuterLogic.claimRedemption(2);
         // Create redemption for 1_000 alUSD
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
         // Create another redemption for 1_000 alUSD after passing half period
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
         // Claim the second redemption
         transmuterLogic.claimRedemption(3);
         vm.stopPrank();
@@ -5106,14 +5112,14 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         IERC20(alToken).approve(address(transmuterLogic), 3000e18);
         // Create redemption for 1_000 alUSD and claim
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
         transmuterLogic.claimRedemption(1);
         // Create redemption for 1_000 alUSD
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
         // Create another redemption for 1_000 alUSD after passing half period
         transmuterLogic.createRedemption(1000e18, address(0xdad));
-        vm.roll(vm.getBlockNumber() + 5_256_000 / 2);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 / 2);
         // Claim the second redemption
         transmuterLogic.claimRedemption(2);
         vm.stopPrank();
@@ -5153,16 +5159,16 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(type(uint256).max));
 
         // Epoch +1 while beef account remains unsynced/stale.
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(dadId);
 
         // Create fresh unearmarked debt after first epoch.
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         vm.prank(address(0xdad));
         alchemist.mint(dadId, 1_000e18, address(0xdad));
 
         // Epoch +1 again (beef is now stale across multiple earmark epochs).
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(dadId);
 
         uint256 debtBefore = alchemist.totalDebt();
@@ -5208,7 +5214,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(type(uint256).max));
 
         // Exactly one stale epoch for beef account.
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(dadId);
 
         uint256 debtBefore = alchemist.totalDebt();
@@ -5252,7 +5258,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         // Step 1: partial earmark (no epoch advance yet).
         vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(1_000e18));
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(dadId);
 
         // Redemption happens before stale account crosses into the next earmark epoch.
@@ -5261,7 +5267,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
         // Step 2: force full earmark to cross exactly one epoch for stale beef account.
         vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(type(uint256).max));
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(dadId);
 
         uint256 debtBefore = alchemist.totalDebt();
@@ -5514,7 +5520,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         for (uint256 i = 0; i < staleEpochs; ++i) {
             if (!_stepEpochAndRedeemThenSync(dadId)) break;
         }
-        // Same block as the last step sync call => no extra _earmark window opened.
+        // Same timestamp as the last step sync call => no extra _earmark window opened.
         alchemist.poke(beefId);
         ReplayState memory stale = _captureReplayState(beefId);
 
@@ -5530,8 +5536,8 @@ contract AlchemistV3Test is AlchemistV3TestBase {
     }
 
     function _stepEpochAndRedeemThenSync(uint256 syncTokenId) internal returns (bool) {
-        // Move to a new block so _earmark can process this window.
-        vm.roll(block.number + 1);
+        // Advance one second so _earmark can process this window.
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
 
         // Keep transmuter baseline aligned before the next _earmark().
         address mytToken = alchemist.myt();
@@ -5549,7 +5555,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.prank(address(transmuterLogic));
         alchemist.redeem(redeemAmount);
 
-        // Sync selected account in the SAME block; poke's _earmark is block-gated and no-ops.
+        // Sync at the same timestamp; poke's _earmark is timestamp-gated and no-ops.
         alchemist.poke(syncTokenId);
         return true;
     }
@@ -5571,7 +5577,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
             uint256 totalDebtBefore = alchemist.totalDebt();
             if (totalDebtBefore == 0) break;
 
-            vm.roll(block.number + 1);
+            _advanceBlocksAndTime(vm.getBlockNumber() + 1);
 
             // Keep transmuter balance baseline synced so redeemed transfers are not re-counted as cover.
             address mytToken = alchemist.myt();
@@ -5587,7 +5593,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
 
             vm.mockCall(address(transmuterLogic), abi.encodeWithSelector(ITransmuter.queryGraph.selector), abi.encode(earmarkAmount));
 
-            // Commit this block's earmark using a dedicated control account.
+            // Commit this second's earmark using a dedicated control account.
             alchemist.poke(controlTokenId);
 
             uint256 liveEarmarked = alchemist.cumulativeEarmarked();
@@ -5616,7 +5622,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         s.cumulativeEarmarked = alchemist.cumulativeEarmarked();
     }
 
-    function test_QueryGraphBug_ConsecutiveBlocksUnderearmarksCausesRedemptionLoss() external {
+    function test_QueryGraphBug_ConsecutiveSecondsUnderearmarksCausesRedemptionLoss() external {
         uint256 depositAmount = 10_000_000e18;
         uint256 borrowAmount = 5_256_000e18;
 
@@ -5637,26 +5643,26 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         transmuterLogic.createRedemption(borrowAmount, someWhale);
         vm.stopPrank();
 
-        // Cheatcode reads cannot be rematerialized across vm.roll by the optimizer.
-        uint256 startEarmarkBlock = vm.getBlockNumber() + 1;
-        vm.roll(startEarmarkBlock + 9);
-        assertEq(vm.getBlockNumber(), startEarmarkBlock + 9, "first poke must advance ten blocks");
+        // Cheatcode reads cannot be rematerialized across time advances by the optimizer.
+        uint256 openedAt = vm.getBlockTimestamp();
+        _advanceBlocksAndTime(vm.getBlockNumber() + 10);
+        assertEq(vm.getBlockTimestamp(), openedAt + 10, "first poke must advance ten seconds");
         alchemist.poke(tokenId);
         uint256 earmarkedStep1 = alchemist.cumulativeEarmarked();
-        // Each block 1e18 debt is earmarked
-        // From startEarmarkBlock to startEarmarkBlock + 9, there are 10 blocks
+        // Each elapsed second earmarks 1e18 debt.
+        // The first window covers ten seconds after the redemption was opened.
         // Therefore, the total earmarked should be 10e18
         assertEq(earmarkedStep1, 10e18, "Earmarked should be 10e18");
 
-        vm.roll(vm.getBlockNumber() + 1);
-        assertEq(vm.getBlockNumber(), startEarmarkBlock + 10, "second poke must advance one block");
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
+        assertEq(vm.getBlockTimestamp(), openedAt + 11, "second poke must advance one second");
         alchemist.poke(tokenId);
         uint256 earmarkedStep2 = alchemist.cumulativeEarmarked();
         assertEq(earmarkedStep2, 11e18, "Earmarked should not be the same");
 
         // Full redemption
-        vm.roll(startEarmarkBlock + 5_256_000 + 10);
-        assertEq(vm.getBlockNumber(), startEarmarkBlock + 5_256_000 + 10, "claim must reach the intended maturity block");
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
+        assertEq(vm.getBlockTimestamp(), openedAt + 5_256_000 + 11, "claim must reach the intended maturity time");
         uint256 mytTokenBefore = IERC20(alchemist.myt()).balanceOf(address(alchemist));
         vm.prank(someWhale);
         transmuterLogic.claimRedemption(tokenId);
@@ -5685,7 +5691,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.stopPrank();
 
         // 3. maturing 2/3 transmute amount
-        vm.roll(block.number + 5_256_000 * 2 / 3);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000 * 2 / 3);
 
         // 4. 0xbeef repay debt the position
         vm.prank(address(0xbeef));
@@ -5742,7 +5748,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.stopPrank();
 
         // maturing the redemption and maxing the earmarked
-        vm.roll(block.number + 5_256_000);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
 
         (,, uint256 earmarked) = alchemist.getCDP(tokenIdFor0xBeef);
 
@@ -5815,12 +5821,12 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         console.log("\nStep 2: creates redemption");
         vm.stopPrank();
 
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         alchemist.poke(tokenIdAttacker);
 
         // Step 3: Advance time to mature redemption (100% maturity)
-        vm.roll(block.number + 5_256_000);
-        console.log("\nStep 3: Fast forward to full maturity (2 years)");
+        _advanceBlocksAndTime(vm.getBlockNumber() + 5_256_000);
+        console.log("\nStep 3: Fast forward to full maturity");
 
         // Step 4: Simulate 10% price crash
         console.log("\nStep 4: PRICE CRASH - MYT drops 10%");
@@ -5893,7 +5899,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         IERC20(address(vault)).approve(address(alchemist), 100_000e18);
         transmuterLogic.createRedemption(9e18 - 100, user1);
 
-        vm.roll(vm.getBlockNumber() + transmuterLogic.timeToTransmute()); // full dulration of the redemption.
+        _advanceBlocksAndTime(vm.getBlockNumber() + transmuterLogic.timeToTransmute()); // full dulration of the redemption.
 
         IERC20(address(vault)).approve(address(alchemist), 100_000e18);
 
@@ -5961,7 +5967,7 @@ contract AlchemistV3Test is AlchemistV3TestBase {
         vm.startPrank(alice);
         alToken.approve(address(transmuterLogic), type(uint256).max);
         transmuterLogic.createRedemption(1e17, alice); // 0.1 debt
-        vm.roll(block.number + 1);
+        _advanceBlocksAndTime(vm.getBlockNumber() + 1);
         vm.stopPrank();
 
         uint256 yieldBalBefore = vault.balanceOf(liquidator);

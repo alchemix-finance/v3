@@ -358,7 +358,7 @@ contract AlchemistV3Test is Test {
         IERC20(address(vault)).approve(address(alchemist), 100_000e18);
         transmuterLogic.createRedemption(9e18 - 100, user1);
 
-        vm.roll(vm.getBlockNumber() + transmuterLogic.timeToTransmute()); // full dulration of the redemption.
+        vm.warp(vm.getBlockTimestamp() + transmuterLogic.timeToTransmute()); // Full duration of the redemption.
 
         IERC20(address(vault)).approve(address(alchemist), 100_000e18);
 

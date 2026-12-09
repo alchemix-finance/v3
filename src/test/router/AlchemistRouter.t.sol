@@ -789,7 +789,7 @@ contract AlchemistRouterTest is Test {
     function test_claimRedemptionUnderlying() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
 
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         uint256 underlyingBefore = IERC20(underlying).balanceOf(user);
 
@@ -807,7 +807,7 @@ contract AlchemistRouterTest is Test {
     function test_claimRedemptionUnderlying_partialMaturation() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
 
-        vm.roll(block.number + transmuter.timeToTransmute() / 2);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() / 2);
 
         uint256 underlyingBefore = IERC20(underlying).balanceOf(user);
         uint256 synthBefore = IERC20(debtToken).balanceOf(user);
@@ -842,7 +842,7 @@ contract AlchemistRouterTest is Test {
         uint256 positionId = IAlchemistV3Position(address(transmuter)).tokenOfOwnerByIndex(ethUser, bal - 1);
         vm.stopPrank();
 
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         uint256 ethBefore = ethUser.balance;
 
@@ -1044,7 +1044,7 @@ contract AlchemistRouterTest is Test {
 
     function test_revert_claimRedemptionUnderlying_notOwner() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         address attacker = makeAddr("attacker");
         vm.prank(attacker);
@@ -1054,7 +1054,7 @@ contract AlchemistRouterTest is Test {
 
     function test_revert_claimRedemptionETH_notOwner() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         address attacker = makeAddr("attacker");
         vm.prank(attacker);
@@ -1120,7 +1120,7 @@ contract AlchemistRouterTest is Test {
 
     function test_routerIsEmptyAfterClaimRedemption() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         vm.startPrank(user);
         IERC721(address(transmuter)).approve(address(router), positionId);
@@ -1175,7 +1175,7 @@ contract AlchemistRouterTest is Test {
 
     function test_revert_claimRedemptionUnderlying_slippage() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         vm.startPrank(user);
         IERC721(address(transmuter)).approve(address(router), positionId);
@@ -1197,7 +1197,7 @@ contract AlchemistRouterTest is Test {
         uint256 positionId = IAlchemistV3Position(address(transmuter)).tokenOfOwnerByIndex(user, bal - 1);
         vm.stopPrank();
 
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         vm.startPrank(user);
         IERC721(address(transmuter)).approve(address(router), positionId);
@@ -1297,7 +1297,7 @@ contract AlchemistRouterTest is Test {
 
     function test_attack_claimRedemption_victimPosition() public {
         uint256 positionId = _createTransmuterPosition(BORROW_AMOUNT);
-        vm.roll(block.number + transmuter.timeToTransmute() + 1);
+        vm.warp(vm.getBlockTimestamp() + transmuter.timeToTransmute() + 1);
 
         address attacker = makeAddr("attacker");
         vm.prank(attacker);
