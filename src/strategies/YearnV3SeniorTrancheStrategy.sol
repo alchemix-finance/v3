@@ -6,6 +6,7 @@ import {TokenUtils} from "../libraries/TokenUtils.sol";
 
 interface IYearnV3Tranche {
     function SENIOR() external view returns (address);
+    function COOLDOWN_DURATION() external view returns (uint256);
     function withdraw(uint256 assets, address receiver, address owner, uint256 maxLoss) external returns (uint256);
     function redeem(uint256 shares, address receiver, address owner, uint256 maxLoss) external returns (uint256);
 }
@@ -19,6 +20,7 @@ contract YearnV3SeniorTrancheStrategy is ERC4626Strategy {
         ERC4626Strategy(_myt, _params, _vault)
     {
         require(IYearnV3Tranche(_vault).SENIOR() == address(0), "Not senior tranche");
+        require(IYearnV3Tranche(_vault).COOLDOWN_DURATION() == 0, "Tranche has cooldown");
     }
 
     function _deallocate(uint256 amount) internal virtual override returns (uint256) {
