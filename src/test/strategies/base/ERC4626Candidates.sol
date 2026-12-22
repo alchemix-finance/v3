@@ -212,4 +212,30 @@ library ERC4626Candidates {
             zeroMaxWithdrawIsUnbounded: false
         });
     }
+
+    /// @notice Birch Hill Groma Ecosystem USDC Morpho Vault V2 on Base.
+    function bhGROeco() internal pure returns (ERC4626Candidate memory) {
+        return ERC4626Candidate({
+            targetVault: 0xb038cF3e233b78225F6D350AC8319bEC8457db4A,
+            asset: BASE_USDC,
+            rpcEnv: "BASE_RPC_URL",
+            fallbackRpcUrl: BASE_RPC_FALLBACK,
+            name: "Birch Hill Groma Ecosystem USDC",
+            protocol: "Morpho V2",
+            riskClass: IMYTStrategy.RiskClass.HIGH,
+            forkBlock: 70_861_318,
+            assetDecimals: 6,
+            shareDecimals: 18,
+            initialDeposit: 10_000e6,
+            absoluteCap: 10_000e6,
+            relativeCap: 0.1e18,
+            strategyCap: 10_000e6,
+            globalCap: 0.1e18,
+            estimatedYield: 512,
+            slippageBPS: 50,
+            additionalIncentives: false,
+            maxWithdrawIsAuthoritative: true,
+            zeroMaxWithdrawIsUnbounded: true
+        });
+    }
 }
