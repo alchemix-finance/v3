@@ -6,6 +6,7 @@ import {ERC4626Candidate} from "./ERC4626StrategyTestBase.sol";
 
 library ERC4626Candidates {
     address internal constant BASE_USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
+    address internal constant MAINNET_USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
     address internal constant MAINNET_WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
     string internal constant BASE_RPC_FALLBACK = "https://base.gateway.tenderly.co";
     string internal constant MAINNET_RPC_FALLBACK = "https://mainnet.gateway.tenderly.co";
@@ -179,6 +180,32 @@ library ERC4626Candidates {
             strategyCap: 10_000e6,
             globalCap: 0.25e18,
             estimatedYield: 489,
+            slippageBPS: 50,
+            additionalIncentives: false,
+            maxWithdrawIsAuthoritative: true,
+            zeroMaxWithdrawIsUnbounded: false
+        });
+    }
+
+    /// @notice Yearn V3 Senior USD tranche (yvUSDs) over yvUSD on mainnet.
+    function yearnSeniorUSD() internal pure returns (ERC4626Candidate memory) {
+        return ERC4626Candidate({
+            targetVault: 0x499281d14460Da525330B4E0B9a04C9F9f586f87,
+            asset: MAINNET_USDC,
+            rpcEnv: "MAINNET_RPC_URL",
+            fallbackRpcUrl: MAINNET_RPC_FALLBACK,
+            name: "Senior USD yVault",
+            protocol: "Yearn",
+            riskClass: IMYTStrategy.RiskClass.LOW,
+            forkBlock: 26_687_162,
+            assetDecimals: 6,
+            shareDecimals: 6,
+            initialDeposit: 10_000e6,
+            absoluteCap: 1_000_000e6,
+            relativeCap: 1e18,
+            strategyCap: 1_000_000e6,
+            globalCap: 1e18,
+            estimatedYield: 500,
             slippageBPS: 50,
             additionalIncentives: false,
             maxWithdrawIsAuthoritative: true,
